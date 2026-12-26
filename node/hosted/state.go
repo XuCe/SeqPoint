@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -124,13 +125,15 @@ func reserve(root, origin string, e enrollment) (vault, error) {
 	if err = os.Rename(stage.Name(), path); err != nil {
 		return vault{}, fmt.Errorf("commit registry: %w", err)
 	}
-	dir, err := os.Open(root)
-	if err != nil {
-		return vault{}, fmt.Errorf("open registry directory: %w", err)
-	}
-	defer dir.Close()
-	if err = dir.Sync(); err != nil {
-		return vault{}, fmt.Errorf("persist registry directory: %w", err)
+	if runtime.GOOS != "windows" {
+		dir, err := os.Open(root)
+		if err != nil {
+			return vault{}, fmt.Errorf("open registry directory: %w", err)
+		}
+		defer dir.Close()
+		if err = dir.Sync(); err != nil {
+			return vault{}, fmt.Errorf("persist registry directory: %w", err)
+		}
 	}
 	return v, nil
 }

@@ -6,9 +6,9 @@ import '../../shared/seq_widgets.dart';
 import '../../theme/seq_tokens.dart';
 import 'main_panel.dart';
 
-/// 左侧导航：品牌 → 记一笔 → 搜索或跳转 → 四个去处 → 标签筛选 → 同步状态。
+/// 左侧导航（236px 亚麻纸色栏）：品牌 → 记一笔 → 搜索 → 四个去处 → 标签 → 同步与设置卡片。
 ///
-/// 同步状态块同时是设置入口，诚实展示"仅本机 / 已同步"。
+/// 同步状态块同时是设置入口，诚实展示"仅本机 / 自动同步已关闭 / 已自动同步"。
 class SideNav extends StatelessWidget {
   const SideNav({
     super.key,
@@ -25,6 +25,7 @@ class SideNav extends StatelessWidget {
     this.onTag,
     this.syncLabel = '仅本机',
     this.synced = false,
+    this.onQuit,
   });
 
   final PanelSection current;
@@ -42,6 +43,7 @@ class SideNav extends StatelessWidget {
   final ValueChanged<Tag>? onTag;
   final String syncLabel;
   final bool synced;
+  final VoidCallback? onQuit;
 
   static bool get _mac => defaultTargetPlatform == TargetPlatform.macOS;
 
@@ -51,10 +53,12 @@ class SideNav extends StatelessWidget {
       (PanelSection.today, Icons.wb_sunny_outlined, '今日', todayCount),
       (PanelSection.notes, Icons.sticky_note_2_outlined, '便签', noteCount),
       (PanelSection.items, Icons.checklist_rounded, '事项', 0),
+      (PanelSection.calendar, Icons.calendar_month_outlined, '日历', 0),
+      (PanelSection.analytics, Icons.insights_outlined, '复盘', 0),
       (PanelSection.closed, Icons.inventory_2_outlined, '已关闭', 0),
     ];
     return Container(
-      width: 232,
+      width: 236,
       color: SeqTokens.chrome,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -63,46 +67,97 @@ class SideNav extends StatelessWidget {
           if (onCreate != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-              child: FilledButton(
-                onPressed: onCreate,
-                style: FilledButton.styleFrom(
-                  backgroundColor: SeqTokens.accent,
-                  foregroundColor: SeqTokens.noteInk,
-                  minimumSize: const Size(0, 42),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(11),
+                child: InkWell(
+                  onTap: onCreate,
+                  borderRadius: BorderRadius.circular(11),
+                  child: Ink(
+                    height: 42,
+                    padding: const EdgeInsets.symmetric(horizontal: 13),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [SeqTokens.accentSheen, SeqTokens.accent],
+                      ),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: SeqTokens.accentRing.withValues(alpha: 0.65),
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x12221E17),
+                          blurRadius: 4,
+                          offset: Offset(0, 1.5),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.edit_outlined,
+                          size: 17,
+                          color: SeqTokens.ink,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            '记一笔',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: SeqTokens.ink,
+                            ),
+                          ),
+                        ),
+                        if (createHint != null) KbdHint(createHint!, dark: true),
+                      ],
+                    ),
+                  ),
                 ),
-                child: Row(children: [
-                  const Icon(Icons.edit_outlined, size: 18),
-                  const SizedBox(width: 8),
-                  const Expanded(child: Text('记一笔')),
-                  if (createHint != null) KbdHint(createHint!, dark: true),
-                ]),
               ),
             ),
           if (onSearch != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
               child: Material(
                 color: SeqTokens.raised,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(11),
                 child: InkWell(
                   onTap: onSearch,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(11),
                   child: Container(
                     height: 38,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(11),
                       border: Border.all(color: SeqTokens.line),
                     ),
-                    child: Row(children: [
-                      const Icon(Icons.search, size: 17, color: SeqTokens.inkMuted),
-                      const SizedBox(width: 8),
-                      const Expanded(child: Text('搜索', style: TextStyle(
-                          fontSize: 13.5, color: SeqTokens.inkMuted))),
-                      KbdHint(_mac ? '⌘K' : 'Ctrl+K'),
-                    ]),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.search,
+                          size: 16,
+                          color: SeqTokens.inkMuted,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            '搜索',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: SeqTokens.inkMuted,
+                            ),
+                          ),
+                        ),
+                        KbdHint(_mac ? '⌘K' : 'Ctrl+K'),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -118,9 +173,20 @@ class SideNav extends StatelessWidget {
             ),
           if (tags.isNotEmpty) ...[
             const Padding(
-              padding: EdgeInsets.fromLTRB(26, 22, 20, 6),
-              child: Text('标签', style: TextStyle(fontSize: 11.5, letterSpacing: 1.2,
-                  fontWeight: FontWeight.w600, color: SeqTokens.inkFaint)),
+              padding: EdgeInsets.fromLTRB(14, 16, 14, 10),
+              child: Divider(height: 1, color: SeqTokens.line),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 0, 20, 6),
+              child: Text(
+                '标签',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  letterSpacing: 0.6,
+                  fontWeight: FontWeight.w500,
+                  color: SeqTokens.inkMuted,
+                ),
+              ),
             ),
             Expanded(
               child: ListView(
@@ -130,7 +196,8 @@ class SideNav extends StatelessWidget {
                     _NavItem(
                       icon: Icons.tag,
                       label: tag.name,
-                      selected: current == PanelSection.items && selectedTagId == tag.id,
+                      selected:
+                          current == PanelSection.items && selectedTagId == tag.id,
                       badge: count > 0 ? '$count' : null,
                       dense: true,
                       onTap: () => onTag?.call(tag),
@@ -145,6 +212,7 @@ class SideNav extends StatelessWidget {
             synced: synced,
             selected: current == PanelSection.settings,
             onTap: () => onSelect(PanelSection.settings),
+            onQuit: onQuit,
           ),
         ],
       ),
@@ -158,26 +226,31 @@ class _Brand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 18, 14, 16),
+      padding: const EdgeInsets.fromLTRB(18, 20, 14, 18),
       child: Row(
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(9),
-            child: Image.asset('assets/brand/logo.png', width: 30, height: 30,
-              excludeFromSemantics: true),
+            child: Image.asset(
+              'assets/brand/logo.png',
+              width: 32,
+              height: 32,
+              excludeFromSemantics: true,
+            ),
           ),
           const SizedBox(width: 10),
-          Expanded(child: Text(
-            '序点',
-            maxLines: 1,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontFamily: SeqFonts.serif.first,
-                  fontFamilyFallback: SeqFonts.serif,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 18,
-                  letterSpacing: 1.5,
-                ),
-          )),
+          Expanded(
+            child: Text(
+              '序点',
+              maxLines: 1,
+              style: SeqFonts.serifStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                color: SeqTokens.ink,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -190,46 +263,123 @@ class _SyncBlock extends StatelessWidget {
     required this.synced,
     required this.selected,
     required this.onTap,
+    this.onQuit,
   });
 
   final String label;
   final bool synced;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onQuit;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-        child: Material(
-          color: selected ? SeqTokens.raised : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-              child: Row(children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: synced ? SeqTokens.syncDot : SeqTokens.inkFaint,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
+        child: Container(
+          decoration: BoxDecoration(
+            color: selected
+                ? SeqTokens.raised
+                : SeqTokens.raised.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? SeqTokens.accentRing.withValues(alpha: 0.6)
+                  : SeqTokens.line,
+            ),
+            boxShadow: selected ? SeqTokens.navPillShadow : const [],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                onTap: onTap,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 7.5,
+                        height: 7.5,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: synced ? SeqTokens.syncDot : SeqTokens.inkFaint,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: SeqTokens.inkSoft,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    // 诚实语义：没有可达副本时绝不显示"已同步"。
-                    Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5, color: SeqTokens.inkSoft)),
-                    const Text('设置', style: TextStyle(fontSize: 13.5,
-                        fontWeight: FontWeight.w600, color: SeqTokens.ink)),
-                  ]),
-                ),
-                const Icon(Icons.settings_outlined, size: 17, color: SeqTokens.inkMuted),
-              ]),
-            ),
+              ),
+              const Divider(height: 1, indent: 12, endIndent: 12, color: SeqTokens.lineSoft),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: onTap,
+                      borderRadius: BorderRadius.only(
+                        bottomLeft: const Radius.circular(11),
+                        bottomRight: Radius.circular(onQuit == null ? 11 : 0),
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.fromLTRB(12, 8, 8, 8),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.settings_outlined,
+                              size: 15,
+                              color: SeqTokens.inkMuted,
+                            ),
+                            SizedBox(width: 7),
+                            Text(
+                              '设置',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: SeqTokens.ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (onQuit != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: IconButton(
+                        key: const ValueKey('nav-quit'),
+                        tooltip: '退出序点',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 30,
+                          height: 30,
+                        ),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(
+                          Icons.power_settings_new_rounded,
+                          size: 15.5,
+                          color: SeqTokens.inkMuted,
+                        ),
+                        onPressed: onQuit,
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
       );
@@ -258,24 +408,36 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = selected ? SeqTokens.ink : SeqTokens.inkSoft;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1.5),
       child: Material(
-        color: selected ? SeqTokens.raised : Colors.transparent,
-        borderRadius: BorderRadius.circular(9),
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(11),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(9),
-          child: Container(
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: dense ? 6 : 9),
-            decoration: selected
-                ? BoxDecoration(
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: SeqTokens.line),
-                  )
-                : null,
+          borderRadius: BorderRadius.circular(11),
+          hoverColor: SeqTokens.raised.withValues(alpha: 0.5),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            padding: EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: dense ? 6.5 : 9,
+            ),
+            decoration: BoxDecoration(
+              color: selected ? SeqTokens.raised : Colors.transparent,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: selected ? SeqTokens.line : Colors.transparent,
+              ),
+              boxShadow: selected ? SeqTokens.navPillShadow : const [],
+            ),
             child: Row(
               children: [
-                Icon(icon, size: dense ? 15 : 18, color: selected ? SeqTokens.ink : SeqTokens.inkMuted),
+                Icon(
+                  icon,
+                  size: dense ? 15 : 17.5,
+                  color: selected ? SeqTokens.accentRing : SeqTokens.inkMuted,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -283,7 +445,7 @@ class _NavItem extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: dense ? 13 : 14,
+                      fontSize: dense ? 13 : 13.5,
                       color: fg,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     ),
@@ -293,15 +455,31 @@ class _NavItem extends StatelessWidget {
                   accentBadge
                       ? Container(
                           key: const ValueKey('today-badge'),
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: SeqTokens.accent,
-                            borderRadius: BorderRadius.circular(999),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7.5,
+                            vertical: 1.5,
                           ),
-                          child: Text(badge!, style: const TextStyle(fontSize: 11.5,
-                              fontWeight: FontWeight.w700, color: SeqTokens.noteInk)),
+                          decoration: BoxDecoration(
+                            color: SeqTokens.accentSoft,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            badge!,
+                            style: SeqFonts.monoStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: SeqTokens.accentInk,
+                            ),
+                          ),
                         )
-                      : Text(badge!, style: const TextStyle(fontSize: 12, color: SeqTokens.inkFaint)),
+                      : Text(
+                          badge!,
+                          style: SeqFonts.monoStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: SeqTokens.inkMuted,
+                          ),
+                        ),
               ],
             ),
           ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:seqpoint_app/app/bootstrap.dart';
 import 'package:seqpoint_app/desktop/panel/main_panel.dart';
 import 'package:seqpoint_app/updates/app_relaunch.dart';
 import 'package:seqpoint_app/updates/full_update_installer.dart';
+import 'package:seqpoint_platform/seqpoint_platform.dart';
 
 import 'desktop_residency_support.dart';
 import 'global_hotkey_support.dart';
@@ -29,6 +31,7 @@ void main() {
     WidgetTester tester, {
     Future<void> Function()? beforeQuit,
     AppRelauncher? relauncher,
+    WindowService? windows,
   }) async {
     const channel = MethodChannel('window_manager');
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -44,6 +47,7 @@ void main() {
     await tester.pumpWidget(AppScope(
       noteService: boot.noteService, notes: boot.notes, items: boot.items,
       tags: boot.tags, search: boot.search, beforeQuit: beforeQuit,
+      windows: windows,
       child: MaterialApp(home: MainPanel(
         hotkeys: hotkeys, tray: tray, relauncher: relauncher)),
     ));
@@ -137,4 +141,99 @@ void main() {
     expect(relauncher.available, isFalse);
     await expectLater(relauncher.restart(), throwsStateError);
   });
+
+  testWidgets('有已打开便签子窗口时，托盘退出先关闭子窗口再销毁', (tester) async {
+    final windows = _StubWindows(stickies: ['sticky-1']);
+    await mount(tester, windows: windows);
+    tray.quit!();
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {});
+    await tester.pumpAndSettle();
+    expect(windows.paused, isTrue);
+    expect(windows.closedAllCalls, 1);
+    expect(calls.where((call) => call == 'destroy'), hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('有已打开便签子窗口时，系统原生退出不再拒绝而是关闭子窗口后退出', (tester) async {
+    final windows = _StubWindows(stickies: ['sticky-1']);
+    await mount(tester, windows: windows);
+    final observer = tester.state(find.byType(MainPanel)) as WidgetsBindingObserver;
+    final exitFuture = observer.didRequestAppExit();
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {});
+    await tester.pumpAndSettle();
+    final response = await exitFuture;
+    expect(response, AppExitResponse.exit);
+    expect(windows.paused, isTrue);
+    expect(windows.closedAllCalls, 1);
+    expect(tray.disposals, 1);
+    expect(hotkeys.bound, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('侧栏和设置页退出按钮均可触发安全退出', (tester) async {
+    final windows1 = _StubWindows(stickies: ['sticky-a']);
+    await mount(tester, windows: windows1);
+    await tester.tap(find.byKey(const ValueKey('nav-quit')));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {});
+    await tester.pumpAndSettle();
+    expect(windows1.closedAllCalls, 1);
+    expect(calls.where((call) => call == 'destroy'), hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+}
+
+class _StubWindows implements WindowService {
+  _StubWindows({required this.stickies});
+  final List<String> stickies;
+  final _changes = StreamController<void>.broadcast();
+  bool paused = false;
+  int closedAllCalls = 0;
+
+  @override
+  Future<void> closeAllStickies() async {
+    closedAllCalls++;
+    stickies.clear();
+  }
+
+  @override
+  Future<void> closeSticky(String windowId) async => stickies.remove(windowId);
+
+  @override
+  Stream<void> get dataChanges => _changes.stream;
+
+  @override
+  Future<void> hideMain() async {}
+
+  @override
+  Future<bool> isMainVisible() async => true;
+
+  @override
+  Future<WindowFrame?> loadFrame(String noteId) async => null;
+
+  @override
+  Future<void> notifyDataChanged() async {}
+
+  @override
+  Future<String> openSticky(String noteId, {WindowFrame? frame}) async => 'new';
+
+  @override
+  Future<List<String>> otherWindowIds() async => List.of(stickies);
+
+  @override
+  void pauseStickyOpening(bool paused) => this.paused = paused;
+
+  @override
+  Future<void> saveFrame(String noteId, WindowFrame frame) async {}
+
+  @override
+  Future<void> setAlwaysOnTop(bool value) async {}
+
+  @override
+  Future<void> showMain() async {}
 }

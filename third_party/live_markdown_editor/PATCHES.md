@@ -35,3 +35,18 @@ are sent back. This matches Flutter's `EditableText`
 
 Files: `lib/src/foundation/markdown_text_input_client.dart`,
 `lib/src/foundation/markdown_editable_text.dart`.
+
+## 3. Do not intercept keys during IME composition, and localize context menu
+
+`MarkdownEditableText._handleKeyEvent` mutated `controller.value` directly on
+`Backspace`, `Delete`, `Enter`, arrow keys, and `Escape` even while an IME
+composition was active, and `EditableMarkdown._handleTab` ran regardless of
+composition state. Both now ignore key events while composing (and
+`LogicalKeyboardKey.process`).
+
+`MarkdownEditableText.showToolbar` also localizes default native context menu
+labels to Chinese (`剪切` / `复制` / `粘贴` / `全选` / `操作`) when the active
+locale language code is `zh`.
+
+Files: `lib/src/foundation/markdown_editable_text.dart`,
+`lib/src/rendering/editable_markdown.dart`.

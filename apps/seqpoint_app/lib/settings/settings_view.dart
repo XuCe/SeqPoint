@@ -34,8 +34,9 @@ extension SettingsSectionInfo on SettingsSection {
 
 /// 桌面设置：左栏分类、右栏内容，不再一层层点进去。
 class SettingsView extends StatefulWidget {
-  const SettingsView({super.key, this.bindings});
+  const SettingsView({super.key, this.bindings, this.onQuit});
   final Map<HotkeyAction, HotkeyBinding>? bindings;
+  final VoidCallback? onQuit;
 
   @override
   State<SettingsView> createState() => _SettingsViewState();
@@ -64,25 +65,34 @@ class _SettingsViewState extends State<SettingsView> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-                child: Text('设置', style: Theme.of(context).textTheme.displaySmall
-                    ?.copyWith(fontSize: 24)),
+                child: Text('设置', style: SeqFonts.serifStyle(
+                    fontSize: 24, fontWeight: FontWeight.w600, color: SeqTokens.ink)),
               ),
               for (final section in SettingsSection.values)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 1),
                   child: Material(
-                    color: _section == section ? SeqTokens.chip : Colors.transparent,
+                    color: Colors.transparent,
                     borderRadius: BorderRadius.circular(9),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(9),
                       onTap: () => setState(() => _section = section),
-                      child: Padding(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        curve: Curves.easeOutCubic,
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: _section == section ? SeqTokens.chrome : Colors.transparent,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: _section == section ? SeqTokens.line : Colors.transparent,
+                          ),
+                        ),
                         child: Row(children: [
                           Icon(section.icon, size: 18, color: _section == section
-                              ? SeqTokens.ink : SeqTokens.inkMuted),
+                              ? SeqTokens.accentRing : SeqTokens.inkMuted),
                           const SizedBox(width: 10),
-                          Text(section.label, style: TextStyle(fontSize: 14,
+                          Text(section.label, style: TextStyle(fontSize: 13.5,
                               color: _section == section ? SeqTokens.ink : SeqTokens.inkSoft,
                               fontWeight: _section == section ? FontWeight.w600 : FontWeight.w500)),
                         ]),
@@ -91,6 +101,22 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                 ),
               const Spacer(),
+              if (widget.onQuit != null) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('settings-quit'),
+                    onPressed: widget.onQuit,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: SeqTokens.dangerInk,
+                      side: const BorderSide(color: SeqTokens.line),
+                      minimumSize: const Size(0, 38),
+                    ),
+                    icon: const Icon(Icons.power_settings_new_rounded, size: 17),
+                    label: const Text('退出序点'),
+                  ),
+                ),
+              ],
               const Padding(
                 padding: EdgeInsets.fromLTRB(12, 0, 12, 0),
                 child: Text('没有账号，数据只在你的设备上。',

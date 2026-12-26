@@ -10,6 +10,11 @@ import (
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == "GET" && r.URL.Path == "/healthz" {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/.well-known/") {
 		gatewayLinks(w, r)
 		return
@@ -19,9 +24,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" && (r.URL.Path == "/invite" || r.URL.Path == "/join") {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		fmt.Fprint(w, `<!doctype html><html lang="zh"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>序点同步链接</title><main style="max-width:34em;margin:12vh auto;padding:1rem;font:1.1rem/1.7 system-ui"><h1>序点同步链接</h1><p>已安装序点时，可直接在应用中打开。也可以复制下面的完整链接，在序点「设置 → 设备与同步」中粘贴。加入链接 10 分钟内有效，只能使用一次。</p><p><a id="launch" hidden>在序点中打开</a></p><label for="invite">完整链接（可长按或选中复制）</label><textarea id="invite" readonly style="width:100%;height:6em" onclick="this.select()"></textarea><p id="copy-status" role="status"></p><script>document.getElementById('invite').value=location.href;async function copyInvite(){try{await navigator.clipboard.writeText(location.href);document.getElementById('copy-status').textContent='已复制';return true}catch{document.getElementById('invite').select();document.getElementById('copy-status').textContent='请复制上方选中的完整链接，再进入序点「设备与同步」粘贴';return false}}if(/Android/i.test(navigator.userAgent)){const a=document.getElementById('launch');const payload=btoa(location.href).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');a.href='intent://open/invite?open='+payload+'#Intent;scheme=seqpoint;package=com.seqpoint.app;end';a.hidden=false}else{const a=document.getElementById('launch');a.hidden=false;a.textContent='复制链接并打开序点';a.href='seqpoint-gateway://open/paste';a.onclick=async e=>{e.preventDefault();if(await copyInvite()){location.href=a.href}}}</script><button onclick="copyInvite()">复制链接</button></main></html>`)
+		g.serveInvitePage(w, r)
 		return
 	}
 	if r.Method == "POST" && r.URL.Path == "/v1/enroll" {
@@ -69,15 +72,23 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.mu.RLock()
-	defer g.mu.RUnlock()
 	if g.registryFailed {
+		g.mu.RUnlock()
 		http.Error(w, "registry unavailable", 503)
 		return
 	}
 	id := r.URL.Query().Get("vault")
+	device := r.Header.Get("X-Seqpoint-Device")
 	n := g.nodes[id]
 	v := g.registry.Vaults[id]
-	if n == nil || v.Devices[r.Header.Get("X-Seqpoint-Device")] == "" || v.Revoked[r.Header.Get("X-Seqpoint-Device")] {
+	acquired := n != nil && n.acquire()
+	g.mu.RUnlock()
+	if !acquired {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	defer n.release()
+	if v.Devices[device] == "" || v.Revoked[device] {
 		http.Error(w, "unauthorized", 401)
 		return
 	}

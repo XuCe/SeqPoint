@@ -22,6 +22,9 @@ enum ReminderMode { exact, relative, smart, overdue, digest }
 /// 用户对提醒的反馈，用于疲劳控制。
 enum ReminderFeedback { opened, ignored, snoozed, completed }
 
+/// 单条事项的强闹钟覆盖策略（本机字段，暂不跨设备同步）。
+enum AlarmOverride { inherit, on, off }
+
 extension EnumName on Enum {
   /// 数据库存储用的名字（与 SQL CHECK 约束一致）。
   String get dbValue => name;

@@ -31,6 +31,7 @@ class FullUpdateInstaller extends ChangeNotifier with UpdaterListener {
   final OtaUpdate Function() _otaFactory;
   OtaUpdate? _ota;
   StreamSubscription<OtaEvent>? _subscription;
+  int _downloadGeneration = 0;
   double? progress;
   bool downloading = false;
   bool busy = false;
@@ -97,9 +98,11 @@ class FullUpdateInstaller extends ChangeNotifier with UpdaterListener {
     busy = downloading = true;
     progress = null;
     message = '正在下载安装包…';
+    final generation = ++_downloadGeneration;
     notifyListeners();
     try {
       await _subscription?.cancel();
+      if (generation != _downloadGeneration) return;
       _ota = _otaFactory();
       _subscription = _ota!
           .execute(
@@ -109,13 +112,20 @@ class FullUpdateInstaller extends ChangeNotifier with UpdaterListener {
             usePackageInstaller: true,
           )
           .listen(
-            _onOta,
-            onError: (Object _) =>
-                _onOta(OtaEvent(OtaStatus.INTERNAL_ERROR, null)),
+            (event) {
+              if (generation == _downloadGeneration) _onOta(event);
+            },
+            onError: (Object _) {
+              if (generation == _downloadGeneration) {
+                _onOta(OtaEvent(OtaStatus.INTERNAL_ERROR, null));
+              }
+            },
           );
     } catch (_) {
-      busy = downloading = false;
-      notifyListeners();
+      if (generation == _downloadGeneration) {
+        busy = downloading = false;
+        notifyListeners();
+      }
       rethrow;
     }
   }
@@ -141,6 +151,7 @@ class FullUpdateInstaller extends ChangeNotifier with UpdaterListener {
 
   Future<void> cancelDownload() async {
     if (!downloading) return;
+    _downloadGeneration++;
     await _ota?.cancel();
     await _subscription?.cancel();
     _onOta(OtaEvent(OtaStatus.CANCELED, null));

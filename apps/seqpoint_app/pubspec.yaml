@@ -1,7 +1,7 @@
 name: seqpoint_app
 description: 序点 SeqPoint —— 让每件事，都有顺序。
 publish_to: none
-version: 0.3.0+15
+version: 0.4.0+16
 
 environment:
   sdk: ^3.13.0
@@ -61,3 +61,34 @@ flutter:
     - shorebird.yaml
     - assets/tray/
     - assets/brand/logo.png
+  fonts:
+    - family: Fraunces
+      fonts:
+        - asset: assets/fonts/Fraunces-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Fraunces-Bold.ttf
+          weight: 700
+    - family: Noto Serif SC
+      fonts:
+        - asset: assets/fonts/NotoSerifSC-SemiBold.otf
+          weight: 600
+        - asset: assets/fonts/NotoSerifSC-Bold.otf
+          weight: 700
+    - family: Plus Jakarta Sans
+      fonts:
+        - asset: assets/fonts/PlusJakartaSans-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/PlusJakartaSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/PlusJakartaSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/PlusJakartaSans-Bold.ttf
+          weight: 700
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/JetBrainsMono-SemiBold.ttf
+          weight: 600

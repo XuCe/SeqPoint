@@ -1,5 +1,7 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:live_markdown_editor/live_markdown_editor.dart';
 import 'package:seqpoint_app/shared/note_markdown_field.dart';
@@ -63,5 +65,80 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(sentStates(tester).single.arguments, containsPair('text', '- [ ] 接入'));
+  });
+
+  testWidgets('组字期间不拦截退格、回车、方向键、Esc 与 process 按键', (tester) async {
+    final controller = await pumpEditor(tester);
+    final base = controller.text;
+    const pinyin = 'zhong';
+    final composingValue = TextEditingValue(
+      text: '$base$pinyin',
+      selection: TextSelection.collapsed(offset: base.length + pinyin.length),
+      composing: TextRange(start: base.length, end: base.length + pinyin.length),
+    );
+    tester.testTextInput.updateEditingValue(composingValue);
+    await tester.pump();
+    tester.testTextInput.log.clear();
+
+    for (final key in [
+      LogicalKeyboardKey.backspace,
+      LogicalKeyboardKey.delete,
+      LogicalKeyboardKey.enter,
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.escape,
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+    }
+    // LogicalKeyboardKey.process 没有对应物理键，直接派发按键事件验证不拦截组字。
+    FocusManager.instance.primaryFocus?.onKeyEvent?.call(
+      FocusManager.instance.primaryFocus!,
+      const KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey(0),
+        logicalKey: LogicalKeyboardKey.process,
+        timeStamp: Duration.zero,
+      ),
+    );
+    await tester.pump();
+
+    expect(controller.value, composingValue);
+    expect(sentStates(tester), isEmpty);
+    expect(reconnects(tester), isEmpty);
+  });
+
+  testWidgets('中文语言环境下原生右键菜单标签为中文', (tester) async {
+    final controller = MarkdownEditorController(text: '测试右键菜单');
+    controller.selection = const TextSelection(baseOffset: 0, extentOffset: 2);
+    addTearDown(controller.dispose);
+    const channel = MethodChannel('native_adaptive_toolbox/menu');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    List<String>? labels;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'showMenu') {
+        final args = call.arguments as Map;
+        final items = args['items'] as List;
+        labels = [for (final item in items) (item as Map)['label'] as String];
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [Locale('zh', 'CN')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Scaffold(body: NoteMarkdownField(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+
+    final target = tester.getTopLeft(find.byType(LiveMarkdownEditor)) + const Offset(10, 10);
+    await tester.tapAt(target, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+
+    expect(labels, containsAll(['粘贴', '全选']));
+    expect(labels, isNot(contains('Paste')));
+    expect(labels, isNot(contains('Select all')));
   });
 }

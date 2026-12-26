@@ -30,9 +30,16 @@ class Item {
     this.dueAt,
     this.completedAt,
     this.sourceRef,
+    this.recurrence,
+    this.suspendedUntil,
+    this.alarmOverride = AlarmOverride.inherit,
     this.deletedAt,
     this.hlc,
   });
+
+  /// 无限期挂起的哨兵时间戳（UTC）。
+  static final DateTime indefiniteSuspendUtc =
+      DateTime.utc(9999, 12, 31, 23, 59, 59);
 
   final String id;
   final String? noteId;
@@ -49,6 +56,15 @@ class Item {
   final DateTime? completedAt;
   final SourceRef? sourceRef;
 
+  /// 周期规则编码（本机增量字段），如 'daily'、'weekly:1,3,5'。
+  final String? recurrence;
+
+  /// 挂起截止时刻（UTC，本机增量字段）。晚于当前时刻时不计入逾期/提醒。
+  final DateTime? suspendedUntil;
+
+  /// 单项强闹钟覆盖模式（本机增量字段）。
+  final AlarmOverride alarmOverride;
+
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? deletedAt;
@@ -56,12 +72,18 @@ class Item {
 
   bool get isDone => status == ItemStatus.done;
   bool get isOpen => status == ItemStatus.todo && deletedAt == null;
+  bool get isRecurring => recurrence != null && recurrence!.isNotEmpty;
+  bool get isIndefinitelySuspended =>
+      suspendedUntil != null && suspendedUntil!.year >= 9999;
+
+  bool isSuspendedAt(DateTime now) =>
+      isOpen && suspendedUntil != null && suspendedUntil!.isAfter(now);
 
   /// UI 上的"⭐ 重要"开关：p0 或 p1 视为重要。
   bool get isImportant => priority == Priority.p0 || priority == Priority.p1;
 
   bool isOverdue(DateTime now) =>
-      isOpen && dueAt != null && dueAt!.isBefore(now);
+      isOpen && !isSuspendedAt(now) && dueAt != null && dueAt!.isBefore(now);
 
   Item copyWith({
     String? noteId,
@@ -74,11 +96,16 @@ class Item {
     DateTime? dueAt,
     DateTime? completedAt,
     SourceRef? sourceRef,
+    String? recurrence,
+    DateTime? suspendedUntil,
+    AlarmOverride? alarmOverride,
     DateTime? updatedAt,
     DateTime? deletedAt,
     String? hlc,
     bool clearDueAt = false,
     bool clearCompletedAt = false,
+    bool clearRecurrence = false,
+    bool clearSuspendedUntil = false,
     bool clearDeletedAt = false,
   }) =>
       Item(
@@ -92,6 +119,11 @@ class Item {
         dueAt: clearDueAt ? null : (dueAt ?? this.dueAt),
         completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
         sourceRef: sourceRef ?? this.sourceRef,
+        recurrence: clearRecurrence ? null : (recurrence ?? this.recurrence),
+        suspendedUntil: clearSuspendedUntil
+            ? null
+            : (suspendedUntil ?? this.suspendedUntil),
+        alarmOverride: alarmOverride ?? this.alarmOverride,
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
         deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),

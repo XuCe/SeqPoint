@@ -16,13 +16,14 @@ void main() {
       updatedAt: now, deletedAt: deletedAt));
     final note = create('旧库苹果派');
     create('删除柠檬茶', deletedAt: now);
-    final items = ItemRepository(db);
-    final item = items.insert(Item(id: '', title: '旧库会议室',
-      status: ItemStatus.done, priority: Priority.p2, source: ItemSource.manual,
-      createdAt: now, updatedAt: now));
-    items.insert(Item(id: 'deleted', title: '删除柠檬茶',
-      status: ItemStatus.todo, priority: Priority.p2, source: ItemSource.manual,
-      createdAt: now, updatedAt: now, deletedAt: now));
+    db.raw.execute(
+      'INSERT INTO items (id, title, status, priority, source, created_at, updated_at, deleted_at) '
+      "VALUES ('legacy-done', '旧库会议室', 'done', 'p2', 'manual', ?, ?, NULL), "
+      "('deleted', '删除柠檬茶', 'todo', 'p2', 'manual', ?, ?, ?)",
+      [now.toIso8601String(), now.toIso8601String(), now.toIso8601String(),
+        now.toIso8601String(), now.toIso8601String()],
+    );
+    final itemId = 'legacy-done';
     db.raw.execute('DELETE FROM search_index');
     db.raw.execute("INSERT INTO search_index VALUES ('note','ghost','过期索引词')");
     db.raw.execute('PRAGMA user_version=10');
@@ -31,7 +32,7 @@ void main() {
     final search = SearchService(db);
     expect((await search.query('苹果派')).map((h) => h.objectId), [note.id]);
     expect((await search.query('标题索引')).map((h) => h.objectId), [note.id]);
-    expect((await search.query('会议室')).map((h) => h.objectId), [item.id]);
+    expect((await search.query('会议室')).map((h) => h.objectId), [itemId]);
     expect(await search.query('柠檬茶'), isEmpty);
     expect(db.raw.select('SELECT * FROM search_index'), hasLength(2));
     db.migrate();

@@ -4,9 +4,12 @@ import '../db/database.dart';
 import '../model/enums.dart';
 import '../model/item.dart';
 import '../model/note.dart';
+import '../model/reminder.dart';
+import '../reminder/recurrence_calculator.dart';
 import '../repo/activity_repository.dart';
 import '../repo/item_repository.dart';
 import '../repo/note_repository.dart';
+import '../repo/reminder_repository.dart';
 import '../util/clock.dart';
 import '../util/ids.dart';
 import 'note_line_changes.dart';
@@ -81,7 +84,10 @@ class NoteService {
       {String? expectedContent, String? title, String? expectedTitle}) => _db.transaction(() {
     final note = _requireNote(noteId);
     final newTitle = title?.trim();
-    if (newTitle != null && (note.title ?? '') != (expectedTitle ?? '') && (note.title ?? '') != newTitle) {
+    if (newTitle != null &&
+        expectedTitle != null &&
+        (note.title ?? '') != expectedTitle &&
+        (note.title ?? '') != newTitle) {
       throw StateError('其他窗口已修改标题，请复制草稿后重新打开。');
     }
     if (expectedContent != null && note.rawContent != expectedContent && note.rawContent != rawText) {
@@ -107,6 +113,7 @@ class NoteService {
     if (items.isEmpty) return rawText;
     final before = note.lines;
     final after = rawText.split('\n');
+    final afterTitles = after.map(Note.lineTitle).toSet();
     final bound = Note.itemsByLine(before, items);
     final moved = movedNoteLines(before, after,
         similar: {for (final e in bound.entries) e.key});
@@ -115,10 +122,14 @@ class NoteService {
       final linked = bound[old]?.id == item.id;
       final index = linked ? moved[old] : null;
       if (index == null) {
-        // 正文里删掉或换掉了这一行：事项跟着删除，不留下正文里没有的待办。
-        // 本来就没对上行的旧事项只解除行号，保持原样。
-        _items.update(item.copyWith(clearLineIndex: !linked,
-            deletedAt: linked ? _clock.now() : null, updatedAt: _clock.now()));
+        // 若旧文本中有重复行导致无法唯一追踪位置，但新正文仍保留同名行，仅解绑行号而不误删事项。
+        final oldTitle = old >= 0 && old < before.length ? Note.lineTitle(before[old]) : '';
+        final ambiguousKeep = linked && oldTitle.isNotEmpty && afterTitles.contains(oldTitle);
+        _items.update(item.copyWith(
+          clearLineIndex: !linked || ambiguousKeep,
+          deletedAt: linked && !ambiguousKeep ? _clock.now() : null,
+          updatedAt: _clock.now(),
+        ));
         continue;
       }
       final oldBox = _checkbox.firstMatch(before[old]);
@@ -130,12 +141,27 @@ class NoteService {
         after[index] = after[index].replaceRange(box[1]!.length, box[1]!.length + 1,
             status == ItemStatus.done ? 'x' : ' ');
       }
-      final title = after[index].trim() == item.title ? item.title : Note.lineTitle(after[index]);
+      final title = Note.matchesLine(after[index], item.title) &&
+              !_checkbox.hasMatch(item.title)
+          ? item.title
+          : Note.lineTitle(after[index]);
       if (index != old || title != item.title || status != item.status) {
-        _items.update(item.copyWith(lineIndex: index, title: title, status: status,
-            completedAt: status != item.status && status == ItemStatus.done ? _clock.now() : null,
-            clearCompletedAt: status != item.status && status != ItemStatus.done, updatedAt: _clock.now()));
-        if (status != item.status) _logStatusChange(item, status);
+        final now = _clock.now();
+        final updated = item.copyWith(
+          lineIndex: index,
+          title: title,
+          status: status,
+          completedAt: status != item.status && status == ItemStatus.done ? now : null,
+          clearCompletedAt: status != item.status && status != ItemStatus.done,
+          updatedAt: now,
+        );
+        _items.update(updated);
+        if (status != item.status) {
+          _logStatusChange(item, status);
+          if (status == ItemStatus.done && item.isRecurring) {
+            _rollForwardRecurring(updated, now);
+          }
+        }
       }
     }
     return after.join('\n');
@@ -180,15 +206,33 @@ class NoteService {
     required String title,
     required Priority priority,
     required DateTime? dueAt,
+    String? recurrence,
+    bool updateRecurrence = false,
+    DateTime? suspendedUntil,
+    bool updateSuspendedUntil = false,
+    AlarmOverride? alarmOverride,
   }) => _db.transaction(() {
     // 正文一行就是一件事，标题里的换行合成空格。
     title = title.replaceAll(RegExp(r'\s*[\r\n]+\s*'), ' ').trim();
+    if (title.isEmpty) return false;
     final latest = _items.byId(original.id);
-    final note = latest?.noteId == null ? null : _notes.byId(latest!.noteId!);
-    final index = latest?.lineIndex;
+    if (latest == null || latest.deletedAt != null) return false;
+    final note = latest.noteId == null ? null : _notes.byId(latest.noteId!);
+    if (note != null && note.isDeleted) return false;
+    final index = latest.lineIndex;
     final linked = note != null && index != null &&
-        Note.itemsByLine(note.lines, _items.byNote(note.id))[index]?.id == latest!.id;
-    if (!_items.saveEdits(original, title: title, priority: priority, dueAt: dueAt)) {
+        Note.itemsByLine(note.lines, _items.byNote(note.id))[index]?.id == latest.id;
+    if (!_items.saveEdits(
+      original,
+      title: title,
+      priority: priority,
+      dueAt: dueAt,
+      recurrence: recurrence,
+      updateRecurrence: updateRecurrence,
+      suspendedUntil: suspendedUntil,
+      updateSuspendedUntil: updateSuspendedUntil,
+      alarmOverride: alarmOverride,
+    )) {
       return false;
     }
     if (!linked || title == original.title) return true;
@@ -206,10 +250,41 @@ class NoteService {
     return true;
   });
 
-  /// 勾选 / 取消勾选。
-  Item toggleItem(String itemId) => _db.transaction(() {
+  /// 挂起事项至指定 UTC 时刻（期间不出现在今日/逾期与提醒调度中）。
+  Item suspendItem(String itemId, {required DateTime untilUtc}) =>
+      _db.transaction(() {
+        final item = _items.byId(itemId);
+        if (item == null || item.deletedAt != null) {
+          throw StateError('事项不存在: $itemId');
+        }
+        final updated = item.copyWith(
+          suspendedUntil: untilUtc.toUtc(),
+          updatedAt: _clock.now(),
+        );
+        _items.update(updated);
+        return _items.byId(itemId)!;
+      });
+
+  /// 解除事项挂起状态，立即恢复至正常列表与提醒调度。
+  Item resumeItem(String itemId) => _db.transaction(() {
+        final item = _items.byId(itemId);
+        if (item == null || item.deletedAt != null) {
+          throw StateError('事项不存在: $itemId');
+        }
+        final updated = item.copyWith(
+          clearSuspendedUntil: true,
+          updatedAt: _clock.now(),
+        );
+        _items.update(updated);
+        return _items.byId(itemId)!;
+      });
+
+  /// 勾选 / 取消勾选，并返回实际结转生成的下一期事项（未生成或未重复则为 null）。
+  ({Item item, Item? nextRecurring}) toggleItemWithRollover(String itemId) => _db.transaction(() {
     final item = _items.byId(itemId);
-    if (item == null) throw StateError('事项不存在: $itemId');
+    if (item == null || item.deletedAt != null) throw StateError('事项不存在: $itemId');
+    final note = item.noteId == null ? null : _notes.byId(item.noteId!);
+    if (note != null && note.isDeleted) throw StateError('来源便签已在回收站中');
     final now = _clock.now();
     final done = item.status != ItemStatus.done;
     var updated = item.copyWith(
@@ -218,24 +293,91 @@ class NoteService {
       clearCompletedAt: !done,
       updatedAt: now,
     );
-    final note = item.noteId == null ? null : _notes.byId(item.noteId!);
     final index = item.lineIndex;
     if (note != null && index != null) {
       final lines = note.lines;
       if (Note.itemsByLine(lines, _items.byNote(note.id))[index]?.id == item.id) {
         final box = _checkbox.firstMatch(lines[index]);
         if (box != null) {
-          updated = updated.copyWith(title: Note.lineTitle(lines[index]));
           final offset = box[1]!.length;
           lines[index] = lines[index].replaceRange(offset, offset + 1, done ? 'x' : ' ');
+          updated = updated.copyWith(
+            title: Note.matchesLine(lines[index], item.title) &&
+                    !_checkbox.hasMatch(item.title)
+                ? item.title
+                : Note.lineTitle(lines[index]),
+          );
           _notes.update(note.copyWith(rawContent: lines.join('\n'), updatedAt: now));
         }
       }
     }
     _items.update(updated);
     _logStatusChange(item, updated.status);
-    return updated;
+    final nextRecurring = done && item.isRecurring
+        ? _rollForwardRecurring(updated, now)
+        : null;
+    return (item: updated, nextRecurring: nextRecurring);
   });
+
+  /// 勾选 / 取消勾选。
+  Item toggleItem(String itemId) => toggleItemWithRollover(itemId).item;
+
+  Item? _rollForwardRecurring(Item completed, DateTime now) {
+    final rule = completed.recurrence;
+    if (rule == null || rule.isEmpty) return null;
+    final anchor = (completed.dueAt ?? now).toLocal();
+    final nextDue = RecurrenceCalculator.nextOccurrence(
+      rule,
+      anchor,
+      afterLocal: now.toLocal(),
+    );
+    if (nextDue == null) return null;
+    final nextDueUtc = nextDue.toUtc();
+    final exists = _db.raw.select(
+      'SELECT i.id FROM items i LEFT JOIN notes n ON n.id = i.note_id '
+      "WHERE i.status = 'todo' AND i.deleted_at IS NULL AND n.deleted_at IS NULL "
+      'AND i.note_id IS ? AND i.title = ? AND i.recurrence = ? AND i.due_at = ?',
+      [completed.noteId, completed.title, rule, encodeTime(nextDueUtc)],
+    ).isNotEmpty;
+    if (exists) return null;
+
+    final nextItem = _items.insert(Item(
+      id: newId(),
+      noteId: completed.noteId,
+      lineIndex: null,
+      title: completed.title,
+      status: ItemStatus.todo,
+      priority: completed.priority,
+      source: completed.source,
+      dueAt: nextDue,
+      recurrence: rule,
+      alarmOverride: completed.alarmOverride,
+      createdAt: now,
+      updatedAt: now,
+    ));
+    for (final tagId in _items.tagIdsOf(completed.id)) {
+      _items.addTag(nextItem.id, tagId);
+    }
+    final reminderRepo = ReminderRepository(_db);
+    for (final r in reminderRepo.forItem(completed.id)) {
+      if (r.mode != ReminderMode.relative) continue;
+      reminderRepo.insert(Reminder(
+        id: newId(),
+        itemId: nextItem.id,
+        mode: ReminderMode.relative,
+        offsetMinutes: r.offsetMinutes,
+        isStrong: r.isStrong,
+        enabled: r.enabled,
+      ));
+    }
+    _activities.log(
+      objectType: 'item',
+      objectId: nextItem.id,
+      action: ActivityAction.itemCreated,
+      newValue: nextItem.title,
+    );
+    return nextItem;
+  }
 
   void _logStatusChange(Item item, ItemStatus status) {
     _activities.log(

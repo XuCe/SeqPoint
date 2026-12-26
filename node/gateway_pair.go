@@ -39,11 +39,19 @@ type pairMailboxes struct {
 
 type pairOpen struct{ Vault, Device, PublicKey, Session, Invitation, Signature string }
 
+type pairClose struct{ Vault, Device, PublicKey, Session, Signature string }
+
 func (c pairOpen) valid(origin string) bool {
 	id, key := gatewayKey(c.PublicKey)
 	return devicePattern.MatchString(c.Vault) && devicePattern.MatchString(c.Session) && id != "" && id == c.Device &&
 		len(c.Invitation) <= pairSlotSize && json.Valid([]byte(c.Invitation)) &&
 		gatewayVerify(key, c.Signature, "seqpoint-gateway-pair-v1", origin, c.Vault, c.Device, c.PublicKey, c.Session, c.Invitation)
+}
+
+func (c pairClose) valid(origin string) bool {
+	id, key := gatewayKey(c.PublicKey)
+	return devicePattern.MatchString(c.Vault) && devicePattern.MatchString(c.Session) && id != "" && id == c.Device &&
+		gatewayVerify(key, c.Signature, "seqpoint-gateway-pair-close-v1", origin, c.Vault, c.Device, c.PublicKey, c.Session)
 }
 
 func (g *gateway) pairMember(vault, device string) bool {
@@ -107,6 +115,32 @@ func (m *pairMailboxes) read(id string, now time.Time) map[string]json.RawMessag
 	return out
 }
 
+func (m *pairMailboxes) status(id string, now time.Time) (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.prune(now)
+	box := m.boxes[id]
+	if box == nil {
+		return time.Time{}, false
+	}
+	return box.expires, true
+}
+
+func (m *pairMailboxes) closeBox(id, vault string, now time.Time) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.prune(now)
+	box := m.boxes[id]
+	if box == nil {
+		return http.StatusOK
+	}
+	if box.vault != vault {
+		return http.StatusForbidden
+	}
+	delete(m.boxes, id)
+	return http.StatusOK
+}
+
 func (m *pairMailboxes) write(id, slot string, value []byte, now time.Time) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -120,6 +154,24 @@ func (m *pairMailboxes) write(id, slot string, value []byte, now time.Time) int 
 			return http.StatusOK
 		}
 		return http.StatusConflict
+	}
+	// 强制协议阶段顺序，防止异常请求提前占位导致合法配对卡死。
+	switch slot {
+	case "host", "guest":
+		if _, ok := box.slots["response"]; !ok {
+			return http.StatusConflict
+		}
+	case "grant":
+		if _, hOk := box.slots["host"]; !hOk {
+			return http.StatusConflict
+		}
+		if _, gOk := box.slots["guest"]; !gOk {
+			return http.StatusConflict
+		}
+	case "done":
+		if _, ok := box.slots["grant"]; !ok {
+			return http.StatusConflict
+		}
 	}
 	box.slots[slot] = bytes.Clone(value)
 	return http.StatusOK
@@ -140,6 +192,34 @@ func (g *gateway) servePair(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if status := g.pairs.open(c, now); status != http.StatusOK {
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true}`)
+	case (r.Method == "GET" || r.Method == "HEAD") && len(parts) == 3 && parts[0] == "" && devicePattern.MatchString(parts[1]) && parts[2] == "status":
+		expires, ok := g.pairs.status(parts[1], now)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "HEAD" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"active": true, "expires": expires.Unix()})
+	case r.Method == "DELETE" && len(parts) == 2 && parts[0] == "" && devicePattern.MatchString(parts[1]):
+		var c pairClose
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&c); err != nil || c.Session != parts[1] || !c.valid(g.origin) {
+			http.Error(w, "invalid proof", http.StatusUnauthorized)
+			return
+		}
+		if !g.pairMember(c.Vault, c.Device) {
+			http.Error(w, "denied", http.StatusForbidden)
+			return
+		}
+		if status := g.pairs.closeBox(c.Session, c.Vault, now); status != http.StatusOK {
 			http.Error(w, http.StatusText(status), status)
 			return
 		}

@@ -10,8 +10,16 @@ import 'note_reminder_dialog.dart';
 import 'note_slash_actions.dart';
 
 class NoteMarkdownField extends StatefulWidget {
-  const NoteMarkdownField({super.key, required this.controller, this.onSaveItem});
+  const NoteMarkdownField({
+    super.key,
+    required this.controller,
+    this.inkColor,
+    this.hintColor,
+    this.onSaveItem,
+  });
   final MarkdownEditorController controller;
+  final Color? inkColor;
+  final Color? hintColor;
   final void Function(String text, int index, DateTime? due)? onSaveItem;
 
   @override
@@ -102,22 +110,56 @@ class _NoteMarkdownFieldState extends State<NoteMarkdownField> {
               LiveMarkdownEditor(
                 controller: widget.controller,
                 focusNode: _focus,
-                theme: MarkdownEditorThemeData.light().copyWith(
-                  contentPadding: EdgeInsets.zero,
-                  maxContentWidth: double.infinity,
-                  backgroundColor: Colors.transparent,
-                  textColor: SeqTokens.noteInk,
-                  caretColor: SeqTokens.noteInk,
-                  bodyStyle: const TextStyle(color: SeqTokens.noteInk, fontSize: 16, height: 1.6),
-                ),
+                theme: () {
+                  final base = MarkdownEditorThemeData.light();
+                  final ink = widget.inkColor ?? SeqTokens.noteInk;
+                  return base.copyWith(
+                    contentPadding: EdgeInsets.zero,
+                    maxContentWidth: double.infinity,
+                    backgroundColor: Colors.transparent,
+                    textColor: ink,
+                    caretColor: ink,
+                    selectionColor: ink.withValues(alpha: 0.16),
+                    accentColor: ink,
+                    taskCheckedColor: ink,
+                    codeBackgroundColor: ink.withValues(alpha: 0.08),
+                    bodyStyle: TextStyle(
+                      color: ink,
+                      fontSize: 16,
+                      height: 1.6,
+                      fontFamily: SeqFonts.sans.first,
+                      fontFamilyFallback: SeqFonts.sans,
+                    ),
+                    headingStyles: List.unmodifiable([
+                      for (final style in base.headingStyles)
+                        style.copyWith(
+                          color: ink,
+                          fontFamily: SeqFonts.serif.first,
+                          fontFamilyFallback: SeqFonts.serif,
+                        ),
+                    ]),
+                    codeStyle: base.codeStyle.copyWith(
+                      color: ink,
+                      fontFamily: SeqFonts.mono.first,
+                      fontFamilyFallback: const [
+                        ...SeqFonts.mono,
+                        ...SeqFonts.sans,
+                      ],
+                    ),
+                  );
+                }(),
               ),
               IgnorePointer(
                 child: ValueListenableBuilder<TextEditingValue>(
                   valueListenable: widget.controller,
                   builder: (_, value, _) => value.text.isEmpty
-                      ? const Text(
+                      ? Text(
                           '想到什么就写什么，一行一件事',
-                          style: TextStyle(color: Color(0xFF796837), fontSize: 16, height: 1.6),
+                          style: TextStyle(
+                            color: widget.hintColor ?? const Color(0xFF796837),
+                            fontSize: 16,
+                            height: 1.6,
+                          ),
                         )
                       : const SizedBox.shrink(),
                 ),

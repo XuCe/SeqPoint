@@ -34,3 +34,7 @@ coverage/
 *.db
 *.db-*
 *.sqlite*
+dist/
+native/syncthing/artifacts/
+__pycache__/
+*.pyc

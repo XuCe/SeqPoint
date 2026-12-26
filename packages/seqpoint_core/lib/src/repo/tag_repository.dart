@@ -132,7 +132,8 @@ class TagRepository {
   void merge({required String fromId, required String intoId}) {
     if (fromId == intoId) return;
     SyncOutbox(_db).capture('tag', fromId, read: () => _syncRow(fromId), write: () {
-      if (byId(fromId) == null) return;
+      final fromTag = byId(fromId);
+      if (fromTag == null || fromTag.builtin) return;
       if (byId(intoId) == null) throw StateError('合并目标标签不存在');
       final items = ItemRepository(_db);
       final links = _db.raw.select('SELECT item_id FROM item_tags WHERE tag_id = ?', [fromId]);

@@ -4,6 +4,9 @@ analyzer:
   errors:
     unused_import: error
     unused_local_variable: error
+    # Flutter 3.47+ 对 material.dart 及 tray_manager Windows 焦点参数产出 info 级弃用提示，
+    # 忽略该项以保证 CI 与本地无参数 flutter analyze 零退出码通过。
+    deprecated_member_use: ignore
   exclude:
     - "**/*.g.dart"
     - "**/*.freezed.dart"

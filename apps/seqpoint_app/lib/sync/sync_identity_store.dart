@@ -80,7 +80,9 @@ class SyncIdentityStore {
     return result;
   }
 
-  Future<LocalDeviceIdentity> createRecoveryIdentity(String name) async {
+  Future<LocalDeviceIdentity> createRecoveryIdentity(String rawName) async {
+    final name = normalizeName(rawName);
+    if (name == null) throw StateError('设备名称需为 1–64 个字符，且不能换行');
     try {
       final previous = await _secrets.read(storageKey);
       if (previous == null) throw StateError('请先准备原身份');
@@ -133,7 +135,8 @@ class SyncIdentityStore {
       throw const FormatException('身份记录格式错误');
     }
     final name = data['name'] as String;
-    if (name.trim().isEmpty || name.length > 80 || name.contains(RegExp(r'[\r\n]'))) {
+    if (name.trim().isEmpty || (name.runes.length > maxNameChars && name.length > 80) ||
+        name.contains(RegExp(r'[\r\n]'))) {
       throw const FormatException('设备名称格式错误');
     }
     final addedAt = DateTime.parse(data['added_at'] as String);

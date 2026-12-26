@@ -26,14 +26,17 @@ List<Widget> noteSlashActions(
             '引用' => '> $argument',
             _ => '${now.toIso8601String().substring(0, 10)} $argument',
           };
-          final text = editor.text.replaceRange(line.start, line.end, replacement);
+          final current = editor.text;
+          final safeStart = line.start.clamp(0, current.length);
+          final safeEnd = line.end.clamp(safeStart, current.length);
+          final text = current.replaceRange(safeStart, safeEnd, replacement);
           if (save) {
             saveItem(text, line.index, null);
           } else {
             editor.applyEditingValue(
               TextEditingValue(
                 text: text,
-                selection: TextSelection.collapsed(offset: line.start + replacement.length),
+                selection: TextSelection.collapsed(offset: safeStart + replacement.length),
               ),
             );
           }

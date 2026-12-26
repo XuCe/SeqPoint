@@ -64,7 +64,7 @@ func (n *Node) reclaimCovered(author string, sequence int64) (int, error) {
 			break
 		}
 	}
-	if err := dir.Sync(); err != nil {
+	if err := syncDirPath(n.root, path); err != nil {
 		return removed, fmt.Errorf("persist history GC: %w", err)
 	}
 	return removed, nil

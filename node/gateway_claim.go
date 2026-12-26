@@ -39,7 +39,13 @@ func (g *gateway) claim(c gatewayClaim) error {
 		if v.Devices[c.Device] != "" {
 			return nil
 		}
-		if !c.authorized(g.origin, v) || len(v.Devices) >= 256 {
+		activeCount := 0
+		for dev := range v.Devices {
+			if !v.Revoked[dev] {
+				activeCount++
+			}
+		}
+		if !c.authorized(g.origin, v) || activeCount >= 256 {
 			return errUnauthorized
 		}
 		v.Devices = maps.Clone(v.Devices)

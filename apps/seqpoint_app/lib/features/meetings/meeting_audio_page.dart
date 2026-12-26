@@ -33,7 +33,11 @@ class _MeetingAudioPageState extends State<MeetingAudioPage>
     with WidgetsBindingObserver {
   late final AudioPlayer _player;
   StreamSubscription<PlayerState>? _states;
+  StreamSubscription<Duration>? _positions;
+  StreamSubscription<Duration>? _durations;
   PlayerState _state = PlayerState.stopped;
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
   Attachment? _loadedRecording;
   AttachmentService? _loadedAttachments;
   bool _busy = false;
@@ -55,12 +59,30 @@ class _MeetingAudioPageState extends State<MeetingAudioPage>
     _player = widget.player ?? AudioPlayer();
     _states = _player.onPlayerStateChanged.listen(
       (state) {
-        if (mounted) setState(() => _state = state);
+        if (mounted) {
+          setState(() {
+            _state = state;
+            if (state == PlayerState.stopped || state == PlayerState.completed) {
+              _position = Duration.zero;
+            }
+          });
+        }
       },
       onError: (Object _) {
         if (mounted) setState(() => _message = '本机录音播放中断，请重试');
       },
     );
+    // 兼容测试 Fake 未实现进度流的情况，真实播放器正常挂载进度与总时长。
+    try {
+      _positions = _player.onPositionChanged.listen((pos) {
+        if (mounted) setState(() => _position = pos);
+      });
+    } on UnimplementedError catch (_) {}
+    try {
+      _durations = _player.onDurationChanged.listen((dur) {
+        if (mounted) setState(() => _duration = dur);
+      });
+    } on UnimplementedError catch (_) {}
   }
 
   @override
@@ -83,6 +105,8 @@ class _MeetingAudioPageState extends State<MeetingAudioPage>
     _generation++;
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_states?.cancel());
+    unawaited(_positions?.cancel());
+    unawaited(_durations?.cancel());
     unawaited(
       _player.dispose().catchError((Object error, StackTrace stack) {
         FlutterError.reportError(
@@ -232,6 +256,23 @@ class _MeetingAudioPageState extends State<MeetingAudioPage>
     }
   }
 
+  Future<void> _seekTo(Duration target) async {
+    final maxMs = _duration.inMilliseconds;
+    final clampedMs = target.inMilliseconds.clamp(0, maxMs > 0 ? maxMs : target.inMilliseconds);
+    final clamped = Duration(milliseconds: clampedMs);
+    try {
+      await _player.seek(clamped);
+      if (mounted) setState(() => _position = clamped);
+    } on UnimplementedError catch (_) {}
+  }
+
+  static String _fmtDuration(Duration d) {
+    final totalSec = d.inSeconds.clamp(0, 359999);
+    final m = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSec % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('会议录音')),
@@ -242,6 +283,26 @@ class _MeetingAudioPageState extends State<MeetingAudioPage>
         children: [
           Text(widget.recording.fileName ?? '会议录音'),
           const Text('录音仅保存在此设备，导出时由你选择保存位置。'),
+          if (_duration > Duration.zero) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Text(_fmtDuration(_position)),
+                Expanded(
+                  child: Slider(
+                    min: 0,
+                    max: _duration.inMilliseconds.toDouble(),
+                    value: _position.inMilliseconds
+                        .clamp(0, _duration.inMilliseconds)
+                        .toDouble(),
+                    onChanged: (v) =>
+                        unawaited(_seekTo(Duration(milliseconds: v.round()))),
+                  ),
+                ),
+                Text(_fmtDuration(_duration)),
+              ],
+            ),
+          ],
           Wrap(
             spacing: 8,
             children: [
@@ -264,6 +325,26 @@ class _MeetingAudioPageState extends State<MeetingAudioPage>
                       : '播放',
                 ),
               ),
+              if (_duration > Duration.zero) ...[
+                IconButton(
+                  tooltip: '快退 15 秒',
+                  onPressed: _stopping
+                      ? null
+                      : () => unawaited(
+                          _seekTo(_position - const Duration(seconds: 15)),
+                        ),
+                  icon: const Icon(Icons.replay_10),
+                ),
+                IconButton(
+                  tooltip: '快进 15 秒',
+                  onPressed: _stopping
+                      ? null
+                      : () => unawaited(
+                          _seekTo(_position + const Duration(seconds: 15)),
+                        ),
+                  icon: const Icon(Icons.forward_10),
+                ),
+              ],
               TextButton(
                 onPressed: _stopping ? null : _stop,
                 child: const Text('停止'),

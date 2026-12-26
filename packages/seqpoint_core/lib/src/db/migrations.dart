@@ -238,7 +238,13 @@ const Map<int, List<String>> migrations = {
   11: [], // 在迁移事务内复用SearchService回填本地全文索引。
   12: syncV2Migration,
   13: syncCheckpointMigration,
+  14: [
+    'ALTER TABLE items ADD COLUMN recurrence TEXT',
+    'ALTER TABLE items ADD COLUMN suspended_until TEXT',
+    "ALTER TABLE items ADD COLUMN alarm_override TEXT CHECK (alarm_override IN ('inherit','on','off'))",
+    'CREATE INDEX idx_items_suspended ON items(suspended_until)',
+  ],
 };
 
 /// 当前目标 schema 版本。
-const int latestSchemaVersion = 13;
+const int latestSchemaVersion = 14;

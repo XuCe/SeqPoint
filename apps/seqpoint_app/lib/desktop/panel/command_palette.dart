@@ -21,6 +21,13 @@ class PaletteCommand extends PaletteChoice {
   final String? hint;
 }
 
+/// 自然语言组合筛选命令：跳转至「事项」并回填条件。
+class PaletteFilterCommand extends PaletteChoice {
+  const PaletteFilterCommand({required this.query, required this.summary});
+  final String query;
+  final String summary;
+}
+
 class PaletteHit extends PaletteChoice {
   const PaletteHit(this.hit);
   final SearchHit hit;
@@ -55,6 +62,7 @@ class _CommandPalette extends StatefulWidget {
 class _CommandPaletteState extends State<_CommandPalette> {
   final _query = TextEditingController();
   final _focus = FocusNode();
+  final _rowKeys = <int, GlobalKey>{};
   List<SearchHit> _hits = const [];
   int _selected = 0;
   int _searchSeq = 0;
@@ -69,12 +77,28 @@ class _CommandPaletteState extends State<_CommandPalette> {
   }
 
   List<PaletteCommand> get _commands {
-    final q = _query.text.trim();
+    final q = _query.text.trim().toLowerCase();
     if (q.isEmpty) return widget.commands;
-    return widget.commands.where((c) => c.label.contains(q)).toList();
+    return widget.commands
+        .where((c) =>
+            c.label.toLowerCase().contains(q) ||
+            (c.hint?.toLowerCase().contains(q) ?? false))
+        .toList();
   }
 
-  List<PaletteChoice> get _choices => [..._commands, for (final h in _hits) PaletteHit(h)];
+  PaletteFilterCommand? get _filterCommand {
+    final q = _query.text.trim();
+    if (q.isEmpty) return null;
+    final parsed = SmartQueryParser.parse(q, DateTime.now());
+    if (!parsed.hasStructuredFilters) return null;
+    return PaletteFilterCommand(query: q, summary: parsed.summary);
+  }
+
+  List<PaletteChoice> get _choices => [
+        if (_filterCommand case final filter?) filter,
+        ..._commands,
+        for (final h in _hits) PaletteHit(h),
+      ];
 
   void _changed(String value) {
     setState(() => _selected = 0);
@@ -96,12 +120,25 @@ class _CommandPaletteState extends State<_CommandPalette> {
   }
 
   void _move(int delta) {
+    if (!_query.value.composing.isCollapsed) return;
     final count = _choices.length;
     if (count == 0) return;
     setState(() => _selected = (_selected + delta) % count);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _rowKeys[_selected]?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignmentPolicy: delta > 0
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+              : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        );
+      }
+    });
   }
 
   void _submit() {
+    if (!_query.value.composing.isCollapsed) return;
     final choices = _choices;
     if (choices.isEmpty) return;
     Navigator.of(context).pop(choices[_selected.clamp(0, choices.length - 1)]);
@@ -115,7 +152,13 @@ class _CommandPaletteState extends State<_CommandPalette> {
     Widget row(PaletteChoice choice) {
       final i = index++;
       final selected = i == _selected;
+      final rowKey = _rowKeys.putIfAbsent(i, GlobalKey.new);
       final (icon, title, hint) = switch (choice) {
+        PaletteFilterCommand(:final summary) => (
+            Icons.filter_alt_outlined,
+            '在「事项」中按条件筛选：$summary',
+            '组合筛选',
+          ),
         PaletteCommand c => (c.icon, c.label, c.hint),
         PaletteHit(:final hit) => (
             hit.isNote ? Icons.sticky_note_2_outlined : Icons.radio_button_unchecked,
@@ -124,6 +167,7 @@ class _CommandPaletteState extends State<_CommandPalette> {
           ),
       };
       return Material(
+        key: rowKey,
         color: selected ? SeqTokens.accentSoft : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
@@ -155,8 +199,11 @@ class _CommandPaletteState extends State<_CommandPalette> {
         key: const ValueKey('command-palette'),
         color: SeqTokens.raised,
         elevation: 24,
-        shadowColor: const Color(0x55262219),
-        borderRadius: BorderRadius.circular(16),
+        shadowColor: const Color(0x44221E17),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: SeqTokens.line),
+        ),
         clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600, maxHeight: 480),
@@ -204,6 +251,10 @@ class _CommandPaletteState extends State<_CommandPalette> {
                   shrinkWrap: true,
                   padding: const EdgeInsets.all(8),
                   children: [
+                    if (_filterCommand case final filter?) ...[
+                      const _GroupLabel('智能筛选'),
+                      row(filter),
+                    ],
                     if (commands.isNotEmpty) ...[
                       const _GroupLabel('命令'),
                       for (final c in commands) row(c),

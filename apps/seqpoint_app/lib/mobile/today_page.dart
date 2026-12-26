@@ -1,7 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:seqpoint_core/seqpoint_core.dart';
 
 import '../app/app_scope.dart';
+import '../desktop/panel/calendar_view.dart';
+import '../settings/reminder_policy_store.dart';
+import '../settings/reminder_settings_page.dart';
+import '../shared/conflict_banner.dart';
 import '../shared/item_tile.dart';
 import '../shared/item_editor_page.dart';
 import '../shared/note_search.dart';
@@ -30,6 +36,18 @@ class _TodayPageState extends State<TodayPage> {
     if (mounted) _reload();
   }
 
+  Future<void> _openCalendar() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('日历')),
+          body: const CalendarView(showHeader: false),
+        ),
+      ),
+    );
+    if (mounted) _reload();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -53,8 +71,17 @@ class _TodayPageState extends State<TodayPage> {
   }
 
   void _toggle(Item item) {
-    AppScope.of(context).noteService.toggleItem(item.id);
+    final res = AppScope.of(context).noteService.toggleItemWithRollover(item.id);
     _reload();
+    final next = res.nextRecurring;
+    if (next != null && next.dueAt != null && mounted) {
+      final d = next.dueAt!.toLocal();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('已自动生成下一期：${d.month}/${d.day}')),
+        );
+    }
   }
 
   Future<void> _edit(Item item) async {
@@ -136,7 +163,12 @@ class _TodayPageState extends State<TodayPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 104),
           children: [
-            _Greeting(now: now, remaining: remaining, onSearch: _search),
+            _Greeting(
+              now: now,
+              remaining: remaining,
+              onSearch: _search,
+              onCalendar: _openCalendar,
+            ),
             if (suggestion != null) ...[
               const SizedBox(height: 18),
               _SuggestionNote(
@@ -148,6 +180,10 @@ class _TodayPageState extends State<TodayPage> {
             ],
             if (_due.isNotEmpty || _overdue.isNotEmpty) ...[
               const SizedBox(height: 22),
+              ConflictBanner(
+                conflicts: detectScheduleConflicts([..._overdue, ..._due], now),
+                onTapItem: _edit,
+              ),
               Row(children: [
                 Text('接下来', style: theme.textTheme.titleMedium?.copyWith(
                     fontFamily: SeqFonts.serif.first, fontFamilyFallback: SeqFonts.serif,
@@ -181,22 +217,7 @@ class _TodayPageState extends State<TodayPage> {
                 ),
               ),
             const SizedBox(height: 24),
-            const SeqCard(
-              color: SeqTokens.chrome,
-              padding: EdgeInsets.fromLTRB(14, 12, 14, 12),
-              child: Row(
-                children: [
-                  Icon(Icons.notifications_none, size: 16, color: SeqTokens.inkMuted),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '20:00 晚间汇总会再提醒你未完成的事',
-                      style: TextStyle(fontSize: 12.5, color: SeqTokens.inkSoft),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            const _MobileDigestCard(),
           ],
         ),
       ),
@@ -209,11 +230,13 @@ class _Greeting extends StatelessWidget {
     required this.now,
     required this.remaining,
     required this.onSearch,
+    required this.onCalendar,
   });
 
   final DateTime now;
   final int remaining;
   final VoidCallback onSearch;
+  final VoidCallback onCalendar;
 
   @override
   Widget build(BuildContext context) {
@@ -243,6 +266,12 @@ class _Greeting extends StatelessWidget {
               ),
             ],
           ),
+        ),
+        IconButton(
+          onPressed: onCalendar,
+          icon: const Icon(Icons.calendar_month_outlined),
+          color: SeqTokens.inkMuted,
+          tooltip: '日历',
         ),
         IconButton(
           onPressed: onSearch,
@@ -311,13 +340,19 @@ class _SuggestionNote extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               item.title,
-              style: Theme.of(context).textTheme.headlineSmall
-                  ?.copyWith(fontSize: 18, color: SeqTokens.noteInk),
+              style: SeqFonts.serifStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: SeqTokens.noteInk,
+              ),
             ),
             const SizedBox(height: 3),
             Text(
               _subtitle(),
-              style: const TextStyle(fontSize: 13, color: Color(0xFF6B5A20)),
+              style: SeqFonts.monoStyle(
+                fontSize: 12.5,
+                color: const Color(0xFF735E1E),
+              ),
             ),
             const SizedBox(height: 12),
             Row(
@@ -355,4 +390,58 @@ class _SuggestionNote extends StatelessWidget {
     final mm = due.minute.toString().padLeft(2, '0');
     return '今天 $hh:$mm 到期，还没开始';
   }
+}
+
+class _MobileDigestCard extends StatefulWidget {
+  const _MobileDigestCard();
+
+  @override
+  State<_MobileDigestCard> createState() => _MobileDigestCardState();
+}
+
+class _MobileDigestCardState extends State<_MobileDigestCard> {
+  ReminderPolicy _policy = const ReminderPolicy();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final store = await ReminderPolicyStore.open();
+      if (mounted) setState(() => _policy = store.read());
+    } catch (_) {}
+  }
+
+  static String _fmt(TimeOfDayValue t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => const ReminderSettingsPage()),
+        ),
+        child: SeqCard(
+          color: SeqTokens.chrome,
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Row(
+            children: [
+              const Icon(Icons.notifications_none, size: 16, color: SeqTokens.inkMuted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _policy.digestEnabled
+                      ? '${_fmt(_policy.digestAt)} 晚间汇总会再提醒你未完成的事'
+                      : '晚间汇总提醒已关闭',
+                  style: const TextStyle(fontSize: 12.5, color: SeqTokens.inkSoft),
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, size: 16, color: SeqTokens.inkFaint),
+            ],
+          ),
+        ),
+      );
 }

@@ -8,6 +8,8 @@ import 'package:seqpoint_core/seqpoint_core.dart';
 import '../app/app_scope.dart';
 import '../sync/add_device_page.dart';
 import '../sync/app_sync_service.dart';
+import '../sync/device_join_link.dart';
+import '../sync/hosted_invite.dart';
 import '../sync/join_qr_scan_page.dart';
 import '../sync/sync_identity_store.dart';
 import '../sync/sync_membership_controller.dart';
@@ -109,7 +111,11 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
     _link.clear();
     ScaffoldMessenger.of(context)..clearSnackBars()
       ..showSnackBar(const SnackBar(content: Text('已连接同步服务器，正在同步')));
-    unawaited(service.syncRelay().then<void>((_) {}, onError: (Object _) {}));
+    unawaited(service.syncRelay().then<void>((_) {}, onError: (Object _) {
+      if (mounted) {
+        setState(() => _error = service.relayMessage ?? '首次同步未完成，请点击「立即同步」重试');
+      }
+    }));
   }, message: _linkError);
 
   Future<bool> _confirmSwitch(List<String> reasons) async {
@@ -189,11 +195,18 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       _run(service, () async {
     _confirming = true;
     bool? confirmed;
+    final peerInfo = service.gatewayDevice(peer.deviceId);
+    final peerName = peerInfo?.name;
     try {
       confirmed = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
       scrollable: true, title: const Text('撤销此设备？'),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
-        children: [SelectableText(peer.deviceId), const SizedBox(height: 12),
+        children: [
+          if (peerName != null && peerName.isNotEmpty) ...[
+            Text(peerName, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+          ],
+          SelectableText(peer.deviceId), const SizedBox(height: 12),
           const Text('撤销后，该设备不再接收新的同步数据；其他成员会在后续同步时更新。'
             '\n此操作不会远程删除该设备已有的数据。')]),
       actions: [TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('取消')),
@@ -274,6 +287,10 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                   : '${_host(_origin!)} · ${peers.length + 1} 台设备自动同步')
               : '下方粘贴链接后开始同步',
           online: connected,
+          latencyMs: connected ? service.lastGatewayProbe?.latencyMs : null,
+          onRefresh: connected && !disabled
+              ? () => unawaited(service.probeCurrentGateway())
+              : null,
           thisDevice: self?.name,
           thisDeviceDetail: self == null ? null : _networkLabel(service.gatewayDevice(self.deviceId)),
           onRename: self == null || disabled || recovering ? null : () => _rename(service, self.name),
@@ -284,6 +301,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
         if (connected) _syncCard(service, disabled)
         else if (_pending) _retryCard(service, disabled)
         else _connectCard(service, disabled),
+        if (connected) _diagnosticsCard(service, self, disabled),
       ],
       if (recovering || conflicted) _recovery(service, disabled, peers, peerRow),
       if (service.hasVault && !recovering) SettingsGroup(label: '本机同步空间', children: [
@@ -324,13 +342,20 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   Widget _syncCard(AppSyncService service, bool disabled) {
     final busy = disabled && !_restoring;
     final round = service.lastRound;
+    final usage = service.gatewayUsage;
+    final syncedAt = service.lastSyncedAt;
+    final roundSummary = service.relayMessage ??
+        (round == null
+            ? service.status
+            : '上次：上传 ${round.pushed} 条 · 合入 ${round.pulled} 条'
+                '${syncedAt == null ? '' : ' · ${_shortClock(syncedAt)}'}');
     return SettingsCard(
       icon: Icons.sync_rounded,
       title: '同步',
-      subtitle: service.relayMessage ?? (round == null ? service.status
-          : '上次：上传 ${round.pushed} 条 · 合入 ${round.pulled} 条'),
+      subtitle: roundSummary,
       highlighted: service.automaticEnabled,
       children: [
+        if (usage != null) _QuotaBar(usedBytes: usage.usedBytes, quotaBytes: usage.quotaBytes),
         SwitchListTile(value: service.automaticEnabled,
           onChanged: disabled ? null : (value) => _run(service, () => service.setAutomaticEnabled(value)),
           title: const Text('自动同步'),
@@ -354,6 +379,102 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
         ),
       ],
     );
+  }
+
+  Widget _diagnosticsCard(AppSyncService service, DeviceIdentity? self, bool disabled) {
+    final probe = service.lastGatewayProbe;
+    final vault = service.relayVaultId;
+    final shortVault = vault == null ? '未创建' : (vault.length > 10 ? '${vault.substring(0, 10)}…' : vault);
+    final shortSelf = self == null
+        ? '未准备'
+        : (self.deviceId.length > 10 ? '${self.deviceId.substring(0, 10)}…' : self.deviceId);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Material(
+        color: SeqTokens.raised,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Color(0xFFECE6D8)),
+        ),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 18),
+          childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+          leading: const Icon(Icons.health_and_safety_outlined, size: 19, color: SeqTokens.inkSoft),
+          title: const Text('网关与连接诊断', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600)),
+          subtitle: Text(
+            probe == null ? '查看地址、延迟测速与设备标识' : '延迟 ${probe.latencyMs} ms',
+            style: const TextStyle(fontSize: 12.5, color: SeqTokens.inkMuted),
+          ),
+          children: [
+            _DiagRow(
+              label: '网关地址',
+              value: _origin ?? '',
+              onCopy: _origin == null || disabled ? null : () => _copyText(_origin!, '网关地址已复制'),
+            ),
+            _DiagRow(
+              label: '资料库标识',
+              value: shortVault,
+              onCopy: vault == null || disabled ? null : () => _copyText(vault, '资料库标识已复制'),
+            ),
+            _DiagRow(
+              label: '本机标识',
+              value: shortSelf,
+              onCopy: self == null || disabled ? null : () => _copyText(self.deviceId, '本机标识已复制'),
+            ),
+            if (probe != null)
+              _DiagRow(
+                label: '最近探测',
+                value: '${probe.latencyMs} ms'
+                    '${probe.ip == null ? '' : ' · ${probe.ip}'}'
+                    '${probe.region == null ? '' : ' · ${probe.region}'}',
+              ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.speed_rounded, size: 16),
+                label: const Text('测试网关连通性'),
+                onPressed: disabled ? null : () => unawaited(_probeWithFeedback(service)),
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '说明：便签、事项、标签与已开启的附件端到端加密交换；循环规则、挂起时间与强闹钟策略当前仅保存于本机。',
+                style: TextStyle(fontSize: 12, color: SeqTokens.inkMuted, height: 1.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _probeWithFeedback(AppSyncService service) async {
+    await service.probeCurrentGateway();
+    if (!mounted) return;
+    final probe = service.lastGatewayProbe;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: Text(probe == null ? '网关探测失败，请检查网络或地址' : '网关连通正常 · 往返 ${probe.latencyMs} ms'),
+      ));
+  }
+
+  Future<void> _copyText(String value, String doneMessage) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(doneMessage)));
+  }
+
+  static String _shortClock(DateTime time) {
+    final l = time.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(l.hour)}:${two(l.minute)}';
   }
 
   Widget _retryCard(AppSyncService service, bool disabled) => SettingsCard(
@@ -394,11 +515,45 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
               autocorrect: false,
               enableSuggestions: false,
               keyboardType: TextInputType.url,
-              onChanged: (_) { if (_error != null) setState(() => _error = null); },
+              onChanged: (_) => setState(() { _error = null; }),
               onSubmitted: (_) => _connect(service),
               decoration: const InputDecoration(labelText: '邀请链接或加入链接',
                   hintText: 'http://… /invite#… 或 /join#…'),
             ),
+            if (_linkPreview(_link.text) case final preview?) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: preview.isWarning ? SeqTokens.accentSoft : SeqTokens.chrome,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: preview.isWarning
+                        ? SeqTokens.accentRing.withValues(alpha: 0.45)
+                        : SeqTokens.line,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      preview.isWarning ? Icons.info_outline_rounded : Icons.link_rounded,
+                      size: 16,
+                      color: preview.isWarning ? SeqTokens.accentInk : SeqTokens.inkSoft,
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        preview.text,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: preview.isWarning ? SeqTokens.accentInk : SeqTokens.inkSoft,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               FilledButton(
@@ -487,11 +642,141 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   }
 }
 
-/// 设备下方的一行网络信息：出口 IP 与地区，由同步网关记录。
+/// 设备下方的一行网络信息：出口 IP 与地区（若网关返回最近活跃时间则追加显示）。
 String? _networkLabel(GatewayDeviceInfo? info) {
   if (info == null) return null;
-  final parts = [?info.ip, ?info.region];
+  final parts = <String>[?info.ip, ?info.region];
+  if (info.seen case final seen?) {
+    final l = seen.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    parts.add('最近活跃 ${l.month}/${l.day} ${two(l.hour)}:${two(l.minute)}');
+  }
   return parts.isEmpty ? null : parts.join(' · ');
+}
+
+({String text, bool isWarning})? _linkPreview(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return null;
+  if (DeviceJoinLink.looksLike(text)) {
+    final link = DeviceJoinLink.parse(text);
+    final http = link.origin.startsWith('http://');
+    final host = Uri.tryParse(link.origin)?.authority ?? link.origin;
+    return (
+      text: '新设备加入链接 · 网关 $host${http ? '（HTTP 明文传输凭据，笔记正文仍加密）' : ''}',
+      isWarning: http,
+    );
+  }
+  try {
+    final invite = HostedInvite.parse(text);
+    if (invite.gateway) {
+      final http = invite.origin.startsWith('http://');
+      final host = Uri.tryParse(invite.origin)?.authority ?? invite.origin;
+      return (
+        text: '首台设备开通邀请 · 网关 $host${http ? '（HTTP 明文传输凭据，笔记正文仍加密）' : ''}',
+        isWarning: http,
+      );
+    }
+  } on FormatException {
+    return (text: '链接格式暂未识别，请粘贴完整的 /invite#gw.… 或 /join#… 链接', isWarning: true);
+  }
+  return null;
+}
+
+String _formatBytes(int bytes) {
+  const kib = 1024;
+  const mib = 1024 * 1024;
+  const gib = 1024 * 1024 * 1024;
+  if (bytes >= gib) return '${(bytes / gib).toStringAsFixed(2)} GiB';
+  if (bytes >= mib) return '${(bytes / mib).toStringAsFixed(1)} MiB';
+  if (bytes >= kib) return '${(bytes / kib).toStringAsFixed(1)} KiB';
+  return '$bytes B';
+}
+
+class _QuotaBar extends StatelessWidget {
+  const _QuotaBar({required this.usedBytes, this.quotaBytes});
+  final int usedBytes;
+  final int? quotaBytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final quota = quotaBytes;
+    final ratio = quota != null && quota > 0 ? (usedBytes / quota).clamp(0.0, 1.0) : null;
+    final barColor = ratio == null
+        ? SeqTokens.syncDot
+        : ratio >= 0.95
+            ? SeqTokens.dangerInk
+            : ratio >= 0.85
+                ? SeqTokens.accentRing
+                : SeqTokens.syncDot;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Text('云端存储', style: TextStyle(fontSize: 12.5, color: SeqTokens.inkMuted)),
+              const Spacer(),
+              Text(
+                quota != null
+                    ? '${_formatBytes(usedBytes)} / ${_formatBytes(quota)}'
+                    : '暂存 ${_formatBytes(usedBytes)}',
+                style: SeqFonts.monoStyle(fontSize: 12, color: SeqTokens.inkSoft),
+              ),
+            ],
+          ),
+          if (ratio != null) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 6,
+                backgroundColor: SeqTokens.chrome,
+                valueColor: AlwaysStoppedAnimation<Color>(barColor),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DiagRow extends StatelessWidget {
+  const _DiagRow({required this.label, required this.value, this.onCopy});
+  final String label;
+  final String value;
+  final VoidCallback? onCopy;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 72,
+              child: Text(label, style: const TextStyle(fontSize: 12.5, color: SeqTokens.inkMuted)),
+            ),
+            Expanded(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: SeqFonts.monoStyle(fontSize: 12, color: SeqTokens.ink),
+              ),
+            ),
+            if (onCopy != null)
+              IconButton(
+                tooltip: '复制$label',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                onPressed: onCopy,
+                icon: const Icon(Icons.copy_rounded),
+              ),
+          ],
+        ),
+      );
 }
 
 /// 设备卡：本机与已配对设备排成一列，像时间线上的点；底部是添加设备。
@@ -501,6 +786,8 @@ class _DeviceCard extends StatelessWidget {
     required this.detail,
     required this.peers,
     this.online = false,
+    this.latencyMs,
+    this.onRefresh,
     this.thisDevice,
     this.thisDeviceDetail,
     this.onRename,
@@ -510,6 +797,8 @@ class _DeviceCard extends StatelessWidget {
   final String status;
   final String detail;
   final bool online;
+  final int? latencyMs;
+  final VoidCallback? onRefresh;
   final String? thisDevice;
 
   /// 本机名称下方的出口 IP 与地区。
@@ -535,6 +824,29 @@ class _DeviceCard extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(child: Text(status, style: TextStyle(fontFamily: SeqFonts.serif.first,
                     fontFamilyFallback: SeqFonts.serif, fontSize: 18, fontWeight: FontWeight.w700))),
+                if (latencyMs != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: SeqTokens.chrome,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text('$latencyMs ms',
+                        style: SeqFonts.monoStyle(fontSize: 11, color: SeqTokens.inkSoft)),
+                  ),
+                if (onRefresh != null)
+                  IconButton(
+                    tooltip: '刷新设备与测速',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                    style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    iconSize: 18,
+                    color: SeqTokens.inkSoft,
+                    onPressed: onRefresh,
+                    icon: const Icon(Icons.refresh_rounded),
+                  )
+                else
+                  const SizedBox(width: 28, height: 28),
               ]),
               const SizedBox(height: 4),
               Padding(

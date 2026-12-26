@@ -43,6 +43,13 @@ abstract final class RowMappers {
         completedAt: decodeTime(r['completed_at'] as String?),
         sourceRef:
             SourceRef.fromJson(decodeJsonMap(r['source_ref_json'] as String?)),
+        recurrence: r['recurrence'] as String?,
+        suspendedUntil: decodeTime(r['suspended_until'] as String?),
+        alarmOverride: parseEnum(
+          AlarmOverride.values,
+          r['alarm_override'] as String?,
+          AlarmOverride.inherit,
+        ),
         createdAt: DateTime.parse(r['created_at'] as String),
         updatedAt: DateTime.parse(r['updated_at'] as String),
         deletedAt: decodeTime(r['deleted_at'] as String?),

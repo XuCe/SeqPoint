@@ -59,8 +59,12 @@ class _OrganizeButtonState extends State<OrganizeButton> {
         if (!_unchanged(note, database)) { _notice('便签已变化，请重新整理'); return; }
         if (apiKey == null || apiKey.isEmpty) { _notice('请先在AI设置中配置该服务的密钥'); return; }
       }
-      final result = await OrganizeService(mode: mode, config: config,
-          provider: widget.provider ?? OpenAiCompatibleProvider()).organize(note, apiKey: apiKey,
+      final result = await OrganizeService(
+              mode: mode,
+              config: config,
+              provider: widget.provider ??
+                  settings.createProvider(enableCompatRetry: true))
+          .organize(note, apiKey: apiKey,
           alreadyOrganizedLines: scope.items.byNote(note.id).map((item) => item.lineIndex).whereType<int>().toSet(),
           knownProjectTags: scope.tags.all(kind: TagKind.project).map((tag) => tag.name).toList());
       if (!_current(database)) return;

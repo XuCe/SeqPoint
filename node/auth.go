@@ -9,8 +9,33 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+const replayCacheLimit = 16384
+
+// replayCache 独立持锁，便于 saveVault 替换 Node 时安全共享而不引发并发 map 读写崩溃。
+type replayCache struct {
+	mu     sync.Mutex
+	nonces map[string]time.Time
+}
+
+func (c *replayCache) checkAndStore(key string, expires time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	for nonce, until := range c.nonces {
+		if now.After(until) {
+			delete(c.nonces, nonce)
+		}
+	}
+	if _, replay := c.nonces[key]; replay || len(c.nonces) >= replayCacheLimit {
+		return false
+	}
+	c.nonces[key] = expires
+	return true
+}
 
 func (n *Node) signature(r *http.Request, body []byte) (string, time.Time, error) {
 	device := r.Header.Get("X-Seqpoint-Device")
@@ -48,17 +73,8 @@ func (n *Node) authenticate(r *http.Request, body []byte) bool {
 	if err != nil {
 		return false
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	now := time.Now()
-	for nonce, until := range n.nonces {
-		if now.After(until) {
-			delete(n.nonces, nonce)
-		}
-	}
-	if _, replay := n.nonces[key]; replay || len(n.nonces) >= 4096 {
+	if n.replay == nil {
 		return false
 	}
-	n.nonces[key] = expires
-	return true
+	return n.replay.checkAndStore(key, expires)
 }

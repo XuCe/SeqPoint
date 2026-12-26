@@ -30,16 +30,35 @@ class SeqPageHeader extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (eyebrow != null) ...[
-                Text(eyebrow!, style: theme.textTheme.bodySmall?.copyWith(
-                    fontSize: 13, color: SeqTokens.inkMuted)),
-                const SizedBox(height: 4),
+                Text(
+                  eyebrow!,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.4,
+                    color: SeqTokens.inkMuted,
+                  ),
+                ),
+                const SizedBox(height: 5),
               ],
-              Text(title, style: theme.textTheme.displaySmall?.copyWith(
-                  fontSize: size, height: 1.25)),
+              Text(
+                title,
+                style: theme.textTheme.displaySmall?.copyWith(
+                  fontSize: size,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.3,
+                  height: 1.22,
+                ),
+              ),
               if (subtitle != null) ...[
-                const SizedBox(height: 4),
-                Text(subtitle!, style: theme.textTheme.bodyMedium?.copyWith(
-                    color: SeqTokens.inkMuted, fontSize: 14)),
+                const SizedBox(height: 5),
+                Text(
+                  subtitle!,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: SeqTokens.inkMuted,
+                    fontSize: 13.5,
+                  ),
+                ),
               ],
             ],
           ),
@@ -50,7 +69,7 @@ class SeqPageHeader extends StatelessWidget {
   }
 }
 
-/// 筛选胶囊。选中时墨色底，未选中时浅底。
+/// 筛选胶囊。选中时胡桃墨色底，未选中时浅亚麻底加细描边。
 class FilterPill extends StatelessWidget {
   const FilterPill({
     super.key,
@@ -72,22 +91,48 @@ class FilterPill extends StatelessWidget {
       selected: selected,
       button: true,
       child: Material(
-        color: selected ? SeqTokens.ink : SeqTokens.chip,
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(999),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(999),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(label, style: TextStyle(fontSize: 13, color: fg,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500)),
-              if (count != null) ...[
-                const SizedBox(width: 6),
-                Text('$count', style: TextStyle(fontSize: 12,
-                    color: selected ? SeqTokens.line : SeqTokens.inkFaint)),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? SeqTokens.ink : SeqTokens.chip,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: selected
+                    ? SeqTokens.ink
+                    : SeqTokens.line.withValues(alpha: 0.7),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: fg,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+                if (count != null) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '$count',
+                    style: SeqFonts.monoStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: selected ? SeqTokens.line : SeqTokens.inkMuted,
+                    ),
+                  ),
+                ],
               ],
-            ]),
+            ),
           ),
         ),
       ),
@@ -95,34 +140,43 @@ class FilterPill extends StatelessWidget {
   }
 }
 
-/// 白底卡片，细描边。
+/// 纸面卡片，细描边 + 轻柔纸感阴影。
 class SeqCard extends StatelessWidget {
   const SeqCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.color = SeqTokens.raised,
+    this.borderColor,
+    this.shadows,
     this.radius = SeqSpace.radiusCard,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
   final Color color;
+  final Color? borderColor;
+  final List<BoxShadow>? shadows;
   final double radius;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: padding,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: const Color(0xFFECE6D8)),
-        ),
-        child: child,
-      );
+  Widget build(BuildContext context) {
+    final effectiveShadows =
+        shadows ?? (color == SeqTokens.raised ? SeqTokens.cardShadow : const []);
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: borderColor ?? SeqTokens.line),
+        boxShadow: effectiveShadows,
+      ),
+      child: child,
+    );
+  }
 }
 
-/// 快捷键提示，如 ⌘K。
+/// 立体键盘按键提示，如 Ctrl+K。
 class KbdHint extends StatelessWidget {
   const KbdHint(this.text, {super.key, this.dark = false});
 
@@ -131,23 +185,51 @@ class KbdHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
-          color: dark ? const Color(0x1F000000) : SeqTokens.raised,
+          color: dark
+              ? SeqTokens.accentSheen.withValues(alpha: 0.72)
+              : SeqTokens.paper,
           borderRadius: BorderRadius.circular(5),
-          border: Border.all(color: dark ? const Color(0x33000000) : SeqTokens.line),
+          border: Border.all(
+            color: dark
+                ? SeqTokens.accentInk.withValues(alpha: 0.18)
+                : SeqTokens.line,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: dark
+                  ? SeqTokens.accentInk.withValues(alpha: 0.10)
+                  : const Color(0x14221E17),
+              offset: const Offset(0, 1),
+              blurRadius: 0,
+            ),
+          ],
         ),
-        child: Text(text, style: TextStyle(fontSize: 11,
-            color: dark ? SeqTokens.noteInk : SeqTokens.inkMuted)),
+        child: Text(
+          text,
+          style: SeqFonts.monoStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w500,
+            color: dark ? SeqTokens.accentInk : SeqTokens.inkMuted,
+            height: 1.15,
+          ),
+        ),
       );
 }
 
 /// 小标签：事项 / 备注 / 时间 / #标签。
 class SeqBadge extends StatelessWidget {
-  const SeqBadge(this.text, {super.key, this.tone = SeqBadgeTone.neutral});
+  const SeqBadge(
+    this.text, {
+    super.key,
+    this.tone = SeqBadgeTone.neutral,
+    this.mono = false,
+  });
 
   final String text;
   final SeqBadgeTone tone;
+  final bool mono;
 
   @override
   Widget build(BuildContext context) {
@@ -155,13 +237,26 @@ class SeqBadge extends StatelessWidget {
       SeqBadgeTone.accent => (SeqTokens.accentSoft, SeqTokens.accentInk),
       SeqBadgeTone.danger => (SeqTokens.dangerBg, SeqTokens.dangerInk),
       SeqBadgeTone.good => (SeqTokens.goodBg, SeqTokens.goodInk),
-      SeqBadgeTone.neutral => (SeqTokens.chip, SeqTokens.inkMuted),
+      SeqBadgeTone.neutral => (SeqTokens.chrome, SeqTokens.inkSoft),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
-      child: Text(text, style: TextStyle(fontSize: 11.5, color: fg,
-          fontWeight: FontWeight.w600)),
+      child: Text(
+        text,
+        style: mono
+            ? SeqFonts.monoStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: fg,
+              )
+            : TextStyle(
+                fontSize: 11.5,
+                color: fg,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+      ),
     );
   }
 }
@@ -170,14 +265,21 @@ enum SeqBadgeTone { neutral, accent, danger, good }
 
 /// 品牌里的"序点"：时间线上可点的圆点。
 class SeqDot extends StatelessWidget {
-  const SeqDot({super.key, required this.done, this.overdue = false, this.size = 20});
+  const SeqDot({
+    super.key,
+    required this.done,
+    this.overdue = false,
+    this.size = 20,
+  });
 
   final bool done;
   final bool overdue;
   final double size;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
         width: size,
         height: size,
         decoration: BoxDecoration(
@@ -186,42 +288,87 @@ class SeqDot extends StatelessWidget {
           border: done
               ? null
               : Border.all(
-                  color: overdue ? SeqTokens.dangerInk : const Color(0xFFB9B2A3),
-                  width: 1.6),
+                  color: overdue ? SeqTokens.dangerInk : const Color(0xFFB5AC9B),
+                  width: 1.75,
+                ),
         ),
         child: done
-            ? Icon(Icons.check, size: size * 0.65, color: SeqTokens.paper)
+            ? Icon(Icons.check, size: size * 0.62, color: SeqTokens.paper)
             : null,
       );
 }
 
 /// 时间线上的"现在"指示线。
 class NowMarker extends StatelessWidget {
-  const NowMarker({super.key, required this.now, this.timeWidth = 56});
+  const NowMarker({super.key, required this.now, this.timeWidth = 58});
 
   final DateTime now;
   final double timeWidth;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(children: [
-          SizedBox(
-            width: timeWidth,
-            child: Text(formatClock(now), textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
-                    color: SeqTokens.accentInk)),
-          ),
-          const SizedBox(width: 8),
-          Container(width: 24, alignment: Alignment.center, child: Container(
-            width: 10, height: 10,
-            decoration: const BoxDecoration(shape: BoxShape.circle, color: SeqTokens.accent),
-          )),
-          Expanded(child: Container(height: 2, color: SeqTokens.accent)),
-          const SizedBox(width: 8),
-          const Text('现在', style: TextStyle(fontSize: 12, color: SeqTokens.accentInk,
-              fontWeight: FontWeight.w600)),
-        ]),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            SizedBox(
+              width: timeWidth,
+              child: Text(
+                formatClock(now),
+                textAlign: TextAlign.right,
+                style: SeqFonts.monoStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: SeqTokens.accentInk,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              width: 24,
+              alignment: Alignment.center,
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: SeqTokens.accentRing,
+                  boxShadow: const [
+                    BoxShadow(
+                      color: SeqTokens.paper,
+                      spreadRadius: 2.5,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Container(
+                height: 1.8,
+                decoration: BoxDecoration(
+                  color: SeqTokens.accentRing,
+                  borderRadius: BorderRadius.circular(1),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: SeqTokens.accentSoft,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text(
+                '现在',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: SeqTokens.accentInk,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       );
 }
 

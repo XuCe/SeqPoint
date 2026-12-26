@@ -50,7 +50,8 @@ class SeqDatabase {
 
   static SeqDatabase inMemory() => SeqDatabase._(seqSqlite3.openInMemory());
 
-  static SeqDatabase open(String path) => SeqDatabase._(seqSqlite3.open(path));
+  static SeqDatabase open(String path) =>
+      SeqDatabase._(seqSqlite3.open(path)..execute('PRAGMA busy_timeout = 5000'));
 
   int get schemaVersion =>
       raw.select('PRAGMA user_version').first.columnAt(0) as int;
@@ -77,7 +78,7 @@ class SeqDatabase {
         raw.execute('PRAGMA user_version = $next');
         raw.execute('COMMIT');
       } catch (_) {
-        raw.execute('ROLLBACK');
+        if (!raw.autocommit) raw.execute('ROLLBACK');
         rethrow;
       }
       current = next;
@@ -93,8 +94,10 @@ class SeqDatabase {
       raw.execute('RELEASE SAVEPOINT $name');
       return result;
     } catch (_) {
-      raw.execute('ROLLBACK TO SAVEPOINT $name');
-      raw.execute('RELEASE SAVEPOINT $name');
+      if (!raw.autocommit) {
+        raw.execute('ROLLBACK TO SAVEPOINT $name');
+        raw.execute('RELEASE SAVEPOINT $name');
+      }
       rethrow;
     }
   }

@@ -63,18 +63,23 @@ class SearchService {
 
   /// 一两个字的查询：trigram 索引用不上，扫原表。数据量小，可以接受。
   List<SearchHit> _byLike(String q, bool includeArchived) {
-    final pattern = '%${q.replaceAll('%', r'\%').replaceAll('_', r'\_')}%';
+    final escaped = q
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    final pattern = '%$escaped%';
     return _db.raw.select("""
       SELECT 'note' AS object_type, id AS object_id, raw_content AS text,
              status = 'closed' AS archived
-      FROM notes WHERE deleted_at IS NULL AND raw_content LIKE ? ESCAPE '\\'
+      FROM notes WHERE deleted_at IS NULL
+        AND (raw_content LIKE ? ESCAPE '\\' OR COALESCE(title, '') LIKE ? ESCAPE '\\')
         AND (? OR status != 'closed')
       UNION ALL
       SELECT 'item', i.id, i.title, i.status != 'todo'
       FROM items i LEFT JOIN notes n ON n.id = i.note_id
       WHERE i.deleted_at IS NULL AND n.deleted_at IS NULL AND i.title LIKE ? ESCAPE '\\'
         AND (? OR i.status = 'todo')
-    """, [pattern, includeArchived, pattern, includeArchived]).map(_hit).toList();
+    """, [pattern, pattern, includeArchived, pattern, includeArchived]).map(_hit).toList();
   }
 
   SearchHit _hit(Map<String, Object?> row) => SearchHit(

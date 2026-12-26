@@ -190,7 +190,7 @@ class _SyncPairingPageState extends State<SyncPairingPage> {
           }), child: const Text('复制确认码')),
         ])),
       if (_saved) ListTile(title: Text(widget.controlRecovery ? '成员控制已安全恢复' : '配对已安全保存'),
-        subtitle: const Text('回到同步设置，输入对端 IP 和端口后手动同步')),
+        subtitle: const Text('回到「设备与同步」，连接或立即同步即可交换加密数据')),
       TextButton(onPressed: locked ? null : () {
         widget.service.cancelPairing(); _session?.cancel();
         _expiry?.cancel();

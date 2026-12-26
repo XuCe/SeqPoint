@@ -6,11 +6,20 @@ import '../../features/meetings/meeting_panel.dart';
 import '../../theme/seq_tokens.dart';
 
 class NoteMediaBar extends StatelessWidget {
-  const NoteMediaBar({super.key, required this.noteId, this.leading = const [],
-    this.beforeMeeting, this.onChanged});
+  const NoteMediaBar({
+    super.key,
+    required this.noteId,
+    this.leading = const [],
+    this.inkColor,
+    this.borderColor,
+    this.beforeMeeting,
+    this.onChanged,
+  });
 
   final String noteId;
   final List<Widget> leading;
+  final Color? inkColor;
+  final Color? borderColor;
   final VoidCallback? beforeMeeting;
   final VoidCallback? onChanged;
 
@@ -23,12 +32,14 @@ class NoteMediaBar extends StatelessWidget {
     Widget audio(bool compact) => MeetingPanel(database: db!, noteId: noteId,
         noteService: scope.noteService, enabled: !scope.restoring, actionOnly: compact,
         beforeOpen: beforeMeeting, onChanged: onChanged);
+    final ink = inkColor ?? SeqTokens.noteInk;
+    final border = borderColor ?? const Color(0x187A6620);
     return Container(
       height: 40, padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0x187A6620)))),
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: border))),
       child: IconButtonTheme(
         data: IconButtonThemeData(style: IconButton.styleFrom(iconSize: 18,
-            foregroundColor: SeqTokens.noteInk, minimumSize: const Size(32, 32),
+            foregroundColor: ink, minimumSize: const Size(32, 32),
             padding: EdgeInsets.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap)),
         child: Row(children: [
           Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:seqpoint_core/seqpoint_core.dart';
@@ -7,6 +9,7 @@ import '../../app/app_scope.dart';
 import '../../shared/item_editor_page.dart';
 import '../../shared/organize_button.dart';
 import '../../shared/note_search.dart';
+import '../../shared/seq_widgets.dart';
 import '../../theme/seq_tokens.dart';
 import 'item_row.dart';
 import 'note_editor.dart';
@@ -65,9 +68,30 @@ class _StickyWindowState extends State<StickyWindow> with WindowListener {
     }
   }
 
+  void _notifyChange(AppScope scope) {
+    unawaited(scope.windows?.notifyDataChanged() ?? Future<void>.value());
+    scope.sync?.requestSync();
+  }
+
+  void _setColor(String colorKey) {
+    final note = _note;
+    if (note == null || (note.color ?? 'yellow') == colorKey) return;
+    final scope = AppScope.of(context);
+    try {
+      scope.notes.update(note.copyWith(color: colorKey));
+      _notifyChange(scope);
+      _reload();
+    } catch (_) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('切换底色失败，请重试。')));
+    }
+  }
+
   void _archive() {
     try {
-      AppScope.of(context).noteService.close(widget.noteId);
+      final scope = AppScope.of(context);
+      scope.noteService.close(widget.noteId);
+      _notifyChange(scope);
       _reload();
       widget.onClose?.call();
     } catch (_) {
@@ -78,7 +102,9 @@ class _StickyWindowState extends State<StickyWindow> with WindowListener {
 
   void _trash() {
     try {
-      AppScope.of(context).noteService.trash(widget.noteId);
+      final scope = AppScope.of(context);
+      scope.noteService.trash(widget.noteId);
+      _notifyChange(scope);
       _reload();
       widget.onClose?.call();
     } catch (_) {
@@ -140,12 +166,43 @@ class _StickyWindowState extends State<StickyWindow> with WindowListener {
   Map<int, Item> _itemsByLine(List<String> lines) => Note.itemsByLine(lines, _items);
 
   void _toggle(Item item) {
-    AppScope.of(context).noteService.toggleItem(item.id);
+    final scope = AppScope.of(context);
+    final res = scope.noteService.toggleItemWithRollover(item.id);
+    _notifyChange(scope);
     _reload();
+    final next = res.nextRecurring;
+    if (next != null && next.dueAt != null && mounted) {
+      final d = next.dueAt!.toLocal();
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(content: Text('已自动生成下一期：${d.month}/${d.day}')),
+        );
+    }
+  }
+
+  void _restoreNote() {
+    final note = _note;
+    if (note == null) return;
+    final scope = AppScope.of(context);
+    try {
+      if (note.isDeleted) {
+        scope.noteService.restore(note.id);
+      } else if (note.isClosed) {
+        scope.noteService.reopen(note.id);
+      }
+      _notifyChange(scope);
+      _reload();
+    } catch (_) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('恢复失败，请重试。')));
+    }
   }
 
   void _convert(int lineIndex) {
-    AppScope.of(context).noteService.lineToItem(widget.noteId, lineIndex);
+    final scope = AppScope.of(context);
+    scope.noteService.lineToItem(widget.noteId, lineIndex);
+    _notifyChange(scope);
     _reload();
   }
 
@@ -194,57 +251,152 @@ class _StickyWindowState extends State<StickyWindow> with WindowListener {
         .where((i) => byLine[i.lineIndex]?.id != i.id)
         .toList();
     final doneCount = _items.where((i) => i.isDone).length;
+    final palette = SeqTokens.notePalette(note.color);
+    final scope = AppScope.of(context);
+    final readonlyBanner = note.isDeleted || note.isClosed;
 
     final view = Scaffold(
-      backgroundColor: const Color(0xFFFFF7D1),
+      backgroundColor: palette.editor,
       bottomNavigationBar: _toolsVisible == null ? null : Visibility(visible: _toolsVisible!, maintainState: true, child: NoteMediaBar(
-              noteId: widget.noteId, onChanged: _reload, leading: [
-                _TitleAction(icon: Icons.edit_outlined, tooltip: '编辑便签', onPressed: _edit),
-                OrganizeButton(noteId: widget.noteId, onApplied: _reload, compact: true),
+              noteId: widget.noteId,
+              inkColor: palette.ink,
+              borderColor: palette.border,
+              onChanged: () {
+                _notifyChange(scope);
+                _reload();
+              }, leading: [
+                _TitleAction(icon: Icons.edit_outlined, tooltip: '编辑便签', color: palette.muted, onPressed: _edit),
+                OrganizeButton(noteId: widget.noteId, onApplied: () {
+                  _notifyChange(scope);
+                  _reload();
+                }, compact: true),
                 _TitleAction(icon: _pinned ? Icons.push_pin : Icons.push_pin_outlined,
                   tooltip: _pinned ? '取消置顶' : '置顶',
-                  onPressed: _pinning || AppScope.of(context).windows == null ? null : _togglePin),
+                  color: palette.muted,
+                  onPressed: _pinning || scope.windows == null ? null : _togglePin),
               ],
             )),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_toolsVisible != true && note.title?.isNotEmpty == true)
-            Padding(padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-              child: Text(note.title!, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: SeqTokens.noteInk, fontWeight: FontWeight.w600))),
+          if (_toolsVisible != true)
+            SizedBox(
+              height: 34,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (_) => windowManager.startDragging(),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 14, right: 6),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: note.title?.isNotEmpty == true
+                              ? Text(
+                                  note.title!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: SeqFonts.serifStyle(
+                                    fontSize: 12.5,
+                                    letterSpacing: 0.2,
+                                    color: palette.muted,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.onClose != null)
+                    _TitleAction(
+                      icon: Icons.close,
+                      tooltip: '关闭窗口',
+                      color: palette.muted,
+                      onPressed: widget.onClose,
+                    ),
+                ],
+              ),
+            ),
           if (_toolsVisible != null) Visibility(visible: _toolsVisible!, maintainState: true, child: _TitleBar(
             title: note.title ?? '',
+            palette: palette,
+            currentColor: note.color ?? 'yellow',
+            onSelectColor: _setColor,
             onNew: _newNote,
             onArchive: _archive,
             onTrash: _trash,
             onClose: widget.onClose,
           )),
+          if (readonlyBanner)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: palette.toolbar,
+                border: Border(bottom: BorderSide(color: palette.border)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    note.isDeleted ? Icons.delete_outline : Icons.archive_outlined,
+                    size: 15,
+                    color: palette.muted,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      note.isDeleted ? '此便签已在回收站中（只读）' : '此便签已揭走归档（只读）',
+                      style: TextStyle(fontSize: 12, color: palette.muted),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.ink,
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    ),
+                    onPressed: _restoreNote,
+                    child: Text(note.isDeleted ? '恢复' : '重新贴回'),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
               itemCount: lines.length + standalone.length,
               itemBuilder: (context, index) {
                 final extra = index >= lines.length;
                 final item = extra
                     ? standalone[index - lines.length]
                     : byLine[index];
+                final dueLabel = item?.dueAt == null
+                    ? null
+                    : formatDue(item!.dueAt!, DateTime.now());
+                final rowText = item == null
+                    ? lines[index]
+                    : '${item.isImportant ? '★ ' : ''}${item.title}';
                 return ItemRow(
                   onFocusChange: (focused) {
                     if (focused) _currentRow = index;
                   },
-                  text: item?.title ?? lines[index],
+                  text: rowText,
                   isItem: item != null,
                   isDone: item?.isDone ?? false,
-                  onToggle: item == null
+                  dueLabel: dueLabel,
+                  inkColor: palette.ink,
+                  mutedColor: palette.muted,
+                  hoverColor: palette.card.withValues(alpha: 0.5),
+                  onToggle: item == null || readonlyBanner
                       ? null
                       : () {
                           _currentRow = index;
                           _toggle(item);
                         },
-                  onEdit: item == null ? null : () => _editItem(item),
+                  onEdit: item == null || readonlyBanner ? null : () => _editItem(item),
                   onConvert:
-                      _toolsVisible != true || extra || item != null || lines[index].trim().isEmpty
+                      readonlyBanner || _toolsVisible != true || extra || item != null || lines[index].trim().isEmpty
                       ? null
                       : () {
                           _currentRow = index;
@@ -255,7 +407,7 @@ class _StickyWindowState extends State<StickyWindow> with WindowListener {
             ),
           ),
           if (_items.isNotEmpty)
-            _FooterBar(done: doneCount, total: _items.length),
+            _FooterBar(done: doneCount, total: _items.length, color: palette.muted),
         ],
       ),
     );
@@ -284,6 +436,9 @@ class _StickyWindowState extends State<StickyWindow> with WindowListener {
 class _TitleBar extends StatelessWidget {
   const _TitleBar({
     required this.title,
+    required this.palette,
+    required this.currentColor,
+    required this.onSelectColor,
     required this.onNew,
     required this.onArchive,
     required this.onTrash,
@@ -291,42 +446,90 @@ class _TitleBar extends StatelessWidget {
   });
 
   final String title;
+  final SeqNotePalette palette;
+  final String currentColor;
+  final ValueChanged<String> onSelectColor;
   final VoidCallback onNew;
   final VoidCallback onArchive;
   final VoidCallback onTrash;
   final VoidCallback? onClose;
+
+  static const _colorLabels = <String, String>{
+    'yellow': '黄色',
+    'blue': '蓝色',
+    'green': '绿色',
+    'pink': '粉色',
+    'gray': '灰色',
+  };
 
   @override
   Widget build(BuildContext context) {
     return Container(
       height: 34,
       padding: const EdgeInsets.symmetric(horizontal: 3),
-      color: const Color(0xFFFFF0AD),
+      decoration: BoxDecoration(
+        color: palette.toolbar,
+        border: Border(bottom: BorderSide(color: palette.border)),
+      ),
       child: Row(
         children: [
-          _TitleAction(icon: Icons.add, tooltip: '新建便签', onPressed: onNew),
+          _TitleAction(icon: Icons.add, tooltip: '新建便签', color: palette.muted, onPressed: onNew),
           Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque,
             onPanStart: (_) => windowManager.startDragging(),
             child: SizedBox.expand(child: Align(alignment: Alignment.centerLeft, child: Text(
               title,
-              style: const TextStyle(
-                fontSize: 12,
-                letterSpacing: 0.6,
-                color: Color(0xFF7A6620),
+              style: SeqFonts.serifStyle(
+                fontSize: 12.5,
+                letterSpacing: 0.2,
+                color: palette.ink,
+                fontWeight: FontWeight.w600,
               ),
               overflow: TextOverflow.ellipsis,
             ))))),
           PopupMenuButton<String>(
             tooltip: '更多操作',
-            icon: const Icon(Icons.more_horiz, size: 18),
+            icon: Icon(Icons.more_horiz, size: 18, color: palette.muted),
             padding: EdgeInsets.zero,
-            onSelected: (action) => action == 'archive' ? onArchive() : onTrash(),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'archive', child: Text('归档')),
-              PopupMenuItem(value: 'trash', child: Text('移入回收站')),
+            onSelected: (action) {
+              if (action.startsWith('color:')) {
+                onSelectColor(action.substring(6));
+              } else if (action == 'archive') {
+                onArchive();
+              } else {
+                onTrash();
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'archive', child: Text('归档')),
+              const PopupMenuItem(value: 'trash', child: Text('移入回收站')),
+              const PopupMenuDivider(),
+              for (final entry in SeqTokens.noteColors.entries)
+                PopupMenuItem(
+                  value: 'color:${entry.key}',
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: entry.value,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: currentColor == entry.key
+                                ? SeqTokens.notePalette(entry.key).ink
+                                : SeqTokens.notePalette(entry.key).border,
+                            width: currentColor == entry.key ? 1.6 : 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('底色：${_colorLabels[entry.key] ?? entry.key}'),
+                    ],
+                  ),
+                ),
             ],
           ),
-          _TitleAction(icon: Icons.close, tooltip: '关闭', onPressed: onClose),
+          _TitleAction(icon: Icons.close, tooltip: '关闭', color: palette.muted, onPressed: onClose),
         ],
       ),
     );
@@ -337,18 +540,20 @@ class _TitleAction extends StatelessWidget {
   const _TitleAction({
     required this.icon,
     required this.tooltip,
+    this.color,
     this.onPressed,
   });
 
   final IconData icon;
   final String tooltip;
+  final Color? color;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       icon: Icon(icon, size: 15),
-      color: const Color(0xFF7A6620),
+      color: color ?? const Color(0xFF7A6620),
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
       onPressed: onPressed,
@@ -357,10 +562,11 @@ class _TitleAction extends StatelessWidget {
 }
 
 class _FooterBar extends StatelessWidget {
-  const _FooterBar({required this.done, required this.total});
+  const _FooterBar({required this.done, required this.total, required this.color});
 
   final int done;
   final int total;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -371,7 +577,7 @@ class _FooterBar extends StatelessWidget {
         children: [
           Text(
             allDone ? '全部完成 · 可以关闭了' : '$done / $total 完成',
-            style: const TextStyle(fontSize: 12, color: Color(0xFF8A7A45)),
+            style: SeqFonts.monoStyle(fontSize: 11.5, color: color),
           ),
         ],
       ),

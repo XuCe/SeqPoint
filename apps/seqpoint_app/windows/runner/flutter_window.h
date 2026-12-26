@@ -15,6 +15,11 @@ inline UINT GatewayInviteMessage() {
   return value;
 }
 
+inline UINT ActivateMainMessage() {
+  static const UINT value = RegisterWindowMessageW(L"SeqPoint.ActivateMain.38BCE0C0");
+  return value;
+}
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:

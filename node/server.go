@@ -25,9 +25,47 @@ type Node struct {
 	keys     map[string]ed25519.PublicKey
 	root     *os.Root
 	mu       sync.Mutex
-	nonces   map[string]time.Time
+	replay   *replayCache
 	requests chan struct{}
 	lastGC   time.Time
+	// 引用计数用于 saveVault 替换旧节点后延迟关闭 root，避免并发请求读到已关闭句柄。
+	refsMu sync.Mutex
+	refs   int
+	retired bool
+}
+
+func (n *Node) acquire() bool {
+	n.refsMu.Lock()
+	defer n.refsMu.Unlock()
+	if n.retired {
+		return false
+	}
+	n.refs++
+	return true
+}
+
+func (n *Node) release() {
+	n.refsMu.Lock()
+	n.refs--
+	shouldClose := n.retired && n.refs == 0
+	n.refsMu.Unlock()
+	if shouldClose {
+		n.root.Close()
+	}
+}
+
+func (n *Node) retire() {
+	n.refsMu.Lock()
+	if n.retired {
+		n.refsMu.Unlock()
+		return
+	}
+	n.retired = true
+	shouldClose := n.refs == 0
+	n.refsMu.Unlock()
+	if shouldClose {
+		n.root.Close()
+	}
 }
 
 func (n *Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +151,10 @@ func (n *Node) route(method, action, path, device string, body []byte) (int, []b
 		if err != nil {
 			return 500, nil
 		}
-		data, err := json.Marshal(map[string]int64{"used_bytes": used})
+		data, err := json.Marshal(map[string]int64{
+			"used_bytes":  used,
+			"quota_bytes": n.config.QuotaBytes,
+		})
 		if err != nil {
 			return 500, nil
 		}

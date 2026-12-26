@@ -19,11 +19,20 @@ class _MeetingRecordingPageState extends State<MeetingRecordingPage>
   bool _busy = false;
   bool _disposed = false;
   bool _cancelBusy = false;
+  bool _savingComplete = false;
+  ModalRoute<dynamic>? _route;
   String? _error;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route ??= ModalRoute.of(context);
   }
 
   @override
@@ -37,6 +46,10 @@ class _MeetingRecordingPageState extends State<MeetingRecordingPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final isMobile = Theme.of(context).platform == TargetPlatform.android ||
+        Theme.of(context).platform == TargetPlatform.iOS;
+    // 桌面端切到后台或失焦不应自动丢弃用户正在录制的会议音频。
+    if (!isMobile && state != AppLifecycleState.detached) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
@@ -60,7 +73,14 @@ class _MeetingRecordingPageState extends State<MeetingRecordingPage>
       await action();
       if (!_current(operation)) return;
       if (close) {
-        Navigator.of(context).pop(true);
+        _savingComplete = true;
+        final nav = Navigator.of(context);
+        final ownRoute = _route;
+        if (ownRoute != null && !ownRoute.isCurrent) {
+          // 若保存期间弹出了放弃确认对话框，先关闭顶层对话框再按自身路由返回 true。
+          nav.popUntil((route) => identical(route, ownRoute));
+        }
+        if (mounted) nav.pop(true);
         return;
       }
       if (widget.session.recording) {
@@ -110,8 +130,38 @@ class _MeetingRecordingPageState extends State<MeetingRecordingPage>
     }
   }
 
+  Future<bool> _confirmLeaveRecording() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('放弃当前录音？'),
+        content: const Text('当前录音尚未保存，返回后将取消未保存内容。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('继续录制'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('放弃并返回'),
+          ),
+        ],
+      ),
+    );
+    return leave == true;
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !widget.session.hasDraft && !_busy,
+    onPopInvokedWithResult: (didPop, _) async {
+      if (didPop) return;
+      if (await _confirmLeaveRecording() && mounted && !_savingComplete) {
+        await _cancel();
+        if (mounted && !_savingComplete) Navigator.of(context).pop(false);
+      }
+    },
+    child: Scaffold(
     appBar: AppBar(title: const Text('会议录音')),
     body: Padding(
       padding: const EdgeInsets.all(20),
@@ -172,5 +222,6 @@ class _MeetingRecordingPageState extends State<MeetingRecordingPage>
         ],
       ),
     ),
+  ),
   );
 }

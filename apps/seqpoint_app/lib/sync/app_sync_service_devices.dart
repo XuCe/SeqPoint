@@ -14,9 +14,10 @@ extension _AppSyncDevices on AppSyncService {
   bool get _presenceStale => _presenceAt == null ||
       DateTime.now().difference(_presenceAt!) > _presenceInterval;
 
-  Future<void> _refreshGatewayDevices() async {
+  Future<void> _refreshGatewayDevices({bool force = false}) async {
     final running = _presence;
     if (running != null) return running;
+    if (!force && !_presenceStale) return;
     final next = _presence = _reportPresence();
     try {
       await next;
@@ -27,6 +28,20 @@ extension _AppSyncDevices on AppSyncService {
     }
   }
 
+  Future<void> _probeCurrentGateway() async {
+    final local = _local, vault = relayVaultId;
+    if (_closed || local == null || vault == null || !canSync) return;
+    final origin = await gatewayOrigin();
+    if (origin == null || _closed) return;
+    final probe = await RelayTransport.probeGateway(origin);
+    if (probe case Ok<({int latencyMs, String? ip, String? region})>(:final value)
+        when !_closed && relayVaultId == vault) {
+      _lastGatewayProbe = value;
+      _notifyDevices();
+    }
+    await _refreshGatewayDevices(force: true);
+  }
+
   Future<void> _reportPresence() async {
     final local = _local, vault = relayVaultId;
     if (_closed || local == null || vault == null || !canSync) return;
@@ -35,11 +50,18 @@ extension _AppSyncDevices on AppSyncService {
     final client = RelayTransport(endpoint: origin, vaultPublicId: vault, keys: local.keys);
     try {
       final result = await client.devices(name: local.identity.name);
-      _presenceAt = DateTime.now();
       if (result case Ok<List<GatewayDeviceInfo>>(:final value)
           when !_closed && relayVaultId == vault) {
+        _presenceAt = DateTime.now();
         _gatewayDevices = {for (final device in value) device.deviceId: device};
         _gatewayDevicesVault = vault;
+      }
+      final usage = await client.quotaUsage();
+      if (usage case Ok<({int usedBytes, int? quotaBytes})>(:final value)
+          when !_closed && relayVaultId == vault) {
+        _gatewayUsage = value;
+      }
+      if (!_closed && relayVaultId == vault) {
         _notifyDevices();
       }
     } finally {

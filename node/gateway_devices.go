@@ -57,12 +57,21 @@ func (g *gateway) serveDevices(w http.ResponseWriter, r *http.Request) {
 	id, device := r.URL.Query().Get("vault"), r.Header.Get("X-Seqpoint-Device")
 	g.mu.RLock()
 	n, v, failed := g.nodes[id], g.registry.Vaults[id], g.registryFailed
+	acquired := n != nil && n.acquire()
 	g.mu.RUnlock()
 	if failed {
+		if acquired {
+			n.release()
+		}
 		http.Error(w, "registry unavailable", 503)
 		return
 	}
-	if n == nil || v.Devices[device] == "" || v.Revoked[device] || !n.authenticate(r, body) {
+	if !acquired {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	defer n.release()
+	if v.Devices[device] == "" || v.Revoked[device] || !n.authenticate(r, body) {
 		http.Error(w, "unauthorized", 401)
 		return
 	}

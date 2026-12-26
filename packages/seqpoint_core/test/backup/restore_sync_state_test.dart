@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:seqpoint_core/seqpoint_core.dart';
 import 'package:test/test.dart';
 
@@ -155,7 +156,10 @@ void main() {
       await expectLater(SnapshotService(host).restore(source, targetPath: occupied.path),
           throwsA(isA<FileSystemException>()));
       expect(keep.readAsStringSync(), '保留');
-      expect(dir.listSync().whereType<Directory>().map((d) => d.path), [occupied.path]);
+      expect(
+        dir.listSync().whereType<Directory>().map((d) => p.normalize(d.path)),
+        [p.normalize(occupied.path)],
+      );
       expectBound(source.path, 'source-writer');
     } finally { host.close(); }
   });

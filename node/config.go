@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -37,17 +36,18 @@ func newNode(config Config, directory string) (*Node, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, fmt.Errorf("create data root: %w", err)
 	}
-	parent, err := os.Open(filepath.Dir(directory))
-	if err != nil {
-		return nil, fmt.Errorf("open data parent: %w", err)
-	}
-	if err := errors.Join(parent.Sync(), parent.Close()); err != nil {
+	if err := syncOSDir(filepath.Dir(directory)); err != nil {
 		return nil, fmt.Errorf("persist data parent: %w", err)
 	}
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return nil, fmt.Errorf("open data root: %w", err)
 	}
-	return &Node{config: config, keys: keys, root: root,
-		nonces: make(map[string]time.Time), requests: make(chan struct{}, 8)}, nil
+	return &Node{
+		config:   config,
+		keys:     keys,
+		root:     root,
+		replay:   &replayCache{nonces: make(map[string]time.Time)},
+		requests: make(chan struct{}, 8),
+	}, nil
 }

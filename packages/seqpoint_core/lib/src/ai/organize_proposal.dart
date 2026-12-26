@@ -1,3 +1,5 @@
+import '../model/enums.dart';
+
 /// AI 整理的产出：一份待用户确认的提案。
 ///
 /// 铁律：提案在用户确认前**绝不写入任何业务对象**。
@@ -42,6 +44,8 @@ class ProposedItem {
     this.important = false,
     this.reminderHint,
     this.recurrence,
+    this.stageOffsetsMinutes = const [],
+    this.alarmOverride = AlarmOverride.inherit,
     this.accepted = true,
   });
 
@@ -66,6 +70,12 @@ class ProposedItem {
   final String? reminderHint;
   final String? recurrence;
 
+  /// `@` 语法提取的提前提醒阶段（0 或负数分钟偏移）。
+  final List<int> stageOffsetsMinutes;
+
+  /// `!alarm`/`!noalarm` 覆盖模式。
+  final AlarmOverride alarmOverride;
+
   /// 确认卡上的勾选状态，默认采纳。
   final bool accepted;
 
@@ -89,6 +99,8 @@ class ProposedItem {
         important: important ?? this.important,
         reminderHint: reminderHint,
         recurrence: recurrence,
+        stageOffsetsMinutes: stageOffsetsMinutes,
+        alarmOverride: alarmOverride,
         accepted: accepted ?? this.accepted,
       );
 }

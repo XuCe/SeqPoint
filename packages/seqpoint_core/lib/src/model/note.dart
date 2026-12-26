@@ -1,4 +1,6 @@
 import '../util/clock.dart';
+import '../ai/rules/syntax_parser.dart';
+import '../ai/rules/time_parser.dart';
 import 'enums.dart';
 import 'item.dart';
 
@@ -77,13 +79,32 @@ class Note {
       lineBody(line).replaceAllMapped(_link, (match) => match[1]!)
           .replaceAllMapped(_emphasis, (match) => match[2]!);
 
+  /// 将便签行还原为剥离列表/Markdown/快捷语法/时间短语后的归一化标题，用于匹配整理产出的事项。
+  static String normalizedLineTitle(String line, {DateTime? now}) {
+    final base = lineTitle(line);
+    if (base.isEmpty) return '';
+    final syntax = const SyntaxParser().parse(base);
+    final ref = now ?? DateTime.now();
+    final time = const TimeParser().parse(syntax.cleanTitle, ref);
+    return polishTaskTitle(syntax.cleanTitle, matchedTimeText: time?.matchedText);
+  }
+
+  static bool matchesLine(String line, String itemTitle) {
+    final trimmed = line.trim();
+    if (trimmed == itemTitle || lineTitle(trimmed) == itemTitle) return true;
+    final strippedSyntax = const SyntaxParser().parse(lineTitle(trimmed)).cleanTitle;
+    if (strippedSyntax.isNotEmpty && strippedSyntax == itemTitle) return true;
+    // 含时间短语的整理行：仅当剥离时间词后的净标题非空且精确相等时视为绑定。
+    final normalized = normalizedLineTitle(trimmed);
+    return normalized.isNotEmpty && normalized == itemTitle;
+  }
+
   static Map<int, Item> itemsByLine(List<String> lines, Iterable<Item> items) {
     final result = <int, Item>{};
     for (final item in items) {
       final index = item.lineIndex;
       if (index == null || index < 0 || index >= lines.length) continue;
-      final line = lines[index].trim();
-      if (line == item.title || lineTitle(line) == item.title) result[index] = item;
+      if (matchesLine(lines[index], item.title)) result[index] = item;
     }
     return result;
   }

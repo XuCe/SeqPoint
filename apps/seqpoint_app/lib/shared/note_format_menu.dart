@@ -21,7 +21,11 @@ class NoteFormatMenu extends StatelessWidget {
         enabled:
             controller.selection.isValid &&
             controller.selection.isCollapsed &&
-            controller.text.split('\n')[_currentLine()].trim().isNotEmpty,
+            () {
+              final line = _currentLine();
+              final lines = controller.text.split('\n');
+              return line >= 0 && line < lines.length && lines[line].trim().isNotEmpty;
+            }(),
         child: const Text('保存并将当前行转为待办'),
       ),
       PopupMenuItem(
@@ -44,7 +48,10 @@ class NoteFormatMenu extends StatelessWidget {
     onSelected: (action) {
       switch (action) {
         case _Action.promote:
-          onPromote(_currentLine());
+          final line = _currentLine();
+          final lines = controller.text.split('\n');
+          if (line < 0 || line >= lines.length || lines[line].trim().isEmpty) return;
+          onPromote(line);
         case _Action.checklist:
           controller.applyEditingValue(asNoteChecklist(controller.value));
         case _Action.bold:
@@ -62,6 +69,11 @@ class NoteFormatMenu extends StatelessWidget {
     },
   );
 
-  int _currentLine() =>
-      '\n'.allMatches(controller.text.substring(0, controller.selection.end)).length;
+  int _currentLine() {
+    final text = controller.text;
+    final end = controller.selection.isValid
+        ? controller.selection.end.clamp(0, text.length)
+        : text.length;
+    return '\n'.allMatches(text.substring(0, end)).length;
+  }
 }

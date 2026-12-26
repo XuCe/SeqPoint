@@ -110,6 +110,17 @@ class SyncContentTransfer {
       }
       missing.add(chunk);
     }
+    // 中继下载改为每 256 块批量 inventory，避免逐块双倍请求打满重放缓存。
+    final remoteFound = <String, String>{};
+    if (providerDeviceId == null && missing.isNotEmpty) {
+      final paths = missing.map((c) => c.path).toList();
+      for (var i = 0; i < paths.length; i += 256) {
+        codec.blobs.files.guard?.call();
+        remoteFound.addAll(value(await (client as RelayTransport).inventory(
+          paths.sublist(i, (i + 256).clamp(0, paths.length)),
+        )));
+      }
+    }
     for(final chunk in missing) {
       codec.blobs.files.guard?.call();
       if(chunk.size>budget.remaining) return false;
@@ -119,8 +130,7 @@ class SyncContentTransfer {
         if(response is Err<List<int>>) return false;
         frame=(response as Ok<List<int>>).value;
       } else {
-        final found=value(await (client as RelayTransport).inventory([chunk.path]));
-        if(found[chunk.path]!=chunk.hash) return false;
+        if(remoteFound[chunk.path]!=chunk.hash) return false;
         frame=value(await client.get(chunk.path));
       }
       await codec.blobs.saveFrame(chunk,frame); await budget.consume(frame.length);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:seqpoint_core/seqpoint_core.dart';
 
@@ -22,8 +24,101 @@ class ClosedView extends StatefulWidget {
 
 class _ClosedViewState extends State<ClosedView> {
   late bool _trash = widget.initialTrash;
+  final _keyword = TextEditingController();
   List<Note> _closed = const [];
   List<Note> _trashed = const [];
+
+  @override
+  void dispose() {
+    _keyword.dispose();
+    super.dispose();
+  }
+
+  Future<void> _previewNote(Note note) async {
+    final title = note.title?.trim().isNotEmpty == true
+        ? note.title!.trim()
+        : '便签预览';
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(title),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 360),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              note.rawContent.isEmpty ? '（空便签）' : note.rawContent,
+              style: const TextStyle(fontSize: 14, height: 1.6),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _purgeOne(Note note) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('彻底删除此便签？'),
+        content: const Text('彻底删除后将无法恢复，请确认。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: SeqTokens.dangerInk),
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('彻底删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final scope = AppScope.of(context);
+    scope.notes.purgeByIds([note.id]);
+    unawaited(scope.windows?.notifyDataChanged() ?? Future<void>.value());
+    scope.sync?.requestSync();
+    _reload();
+    widget.onChanged?.call();
+  }
+
+  Future<void> _emptyTrash() async {
+    if (_trashed.isEmpty) return;
+    final snapshotIds = _trashed.map((n) => n.id).toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('清空回收站（${snapshotIds.length} 条）？'),
+        content: const Text('清空后所有回收站便签将永久删除，无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: SeqTokens.dangerInk),
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('清空回收站'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final scope = AppScope.of(context);
+    // 仅清理确认弹窗快照中的 ID，避免误删确认期间其他窗口/同步刚软删的新便签。
+    scope.notes.purgeByIds(snapshotIds);
+    unawaited(scope.windows?.notifyDataChanged() ?? Future<void>.value());
+    scope.sync?.requestSync();
+    _reload();
+    widget.onChanged?.call();
+  }
 
   @override
   void didChangeDependencies() {
@@ -46,8 +141,11 @@ class _ClosedViewState extends State<ClosedView> {
   }
 
   void _act(void Function(NoteService) action, String message, {void Function(NoteService)? undo}) {
-    final service = AppScope.of(context).noteService;
+    final scope = AppScope.of(context);
+    final service = scope.noteService;
     action(service);
+    unawaited(scope.windows?.notifyDataChanged() ?? Future<void>.value());
+    scope.sync?.requestSync();
     _reload();
     widget.onChanged?.call();
     ScaffoldMessenger.of(context)
@@ -56,6 +154,8 @@ class _ClosedViewState extends State<ClosedView> {
         content: Text(message),
         action: undo == null ? null : SnackBarAction(label: '撤销', onPressed: () {
           undo(service);
+          unawaited(scope.windows?.notifyDataChanged() ?? Future<void>.value());
+          scope.sync?.requestSync();
           if (mounted) {
             _reload();
             widget.onChanged?.call();
@@ -66,7 +166,15 @@ class _ClosedViewState extends State<ClosedView> {
 
   @override
   Widget build(BuildContext context) {
-    final notes = _trash ? _trashed : _closed;
+    final kw = _keyword.text.trim().toLowerCase();
+    final source = _trash ? _trashed : _closed;
+    final notes = kw.isEmpty
+        ? source
+        : source.where((n) {
+            final t = (n.title ?? '').toLowerCase();
+            final b = n.rawContent.toLowerCase();
+            return t.contains(kw) || b.contains(kw);
+          }).toList();
     return ListView(
       padding: widget.padding,
       children: [
@@ -85,9 +193,38 @@ class _ClosedViewState extends State<ClosedView> {
                 _trash = true;
                 _reload();
               }),
+          SizedBox(
+            width: 210,
+            height: 36,
+            child: TextField(
+              controller: _keyword,
+              onChanged: (_) => setState(() {}),
+              style: const TextStyle(fontSize: 13.5),
+              decoration: InputDecoration(
+                hintText: '搜索归档或回收站',
+                isDense: true,
+                prefixIcon: const Icon(Icons.search, size: 17),
+                contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                suffixIcon: _keyword.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '清空',
+                        icon: const Icon(Icons.clear, size: 16),
+                        onPressed: () => setState(_keyword.clear),
+                      ),
+              ),
+            ),
+          ),
+          if (_trash && _trashed.isNotEmpty)
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: SeqTokens.dangerInk),
+              onPressed: _emptyTrash,
+              icon: const Icon(Icons.delete_forever_outlined, size: 17),
+              label: const Text('清空回收站'),
+            ),
           if (_trash)
             const Padding(
-              padding: EdgeInsets.only(left: 8),
+              padding: EdgeInsets.only(left: 4),
               child: Text('删除 30 天后自动清除',
                   style: TextStyle(fontSize: 12.5, color: SeqTokens.inkMuted)),
             ),
@@ -96,10 +233,19 @@ class _ClosedViewState extends State<ClosedView> {
         if (notes.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 56),
-            child: Center(child: Text(
-              _trash ? '回收站是空的。' : '还没有揭走的便签。办完的事揭走，就会到这里。',
-              style: Theme.of(context).textTheme.bodySmall,
-            )),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.inventory_2_outlined, size: 28, color: SeqTokens.inkFaint),
+                  const SizedBox(height: 10),
+                  Text(
+                    _trash ? '回收站是空的。' : '还没有揭走的便签。办完的事揭走，就会到这里。',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
           )
         else
           SeqCard(
@@ -111,6 +257,8 @@ class _ClosedViewState extends State<ClosedView> {
                   key: ValueKey('closed-${notes[i].id}'),
                   note: notes[i],
                   trash: _trash,
+                  onPreview: () => _previewNote(notes[i]),
+                  onPurge: _trash ? () => _purgeOne(notes[i]) : null,
                   onRestore: () => _trash
                       ? _act((s) => s.restore(notes[i].id), '已恢复到便签',
                           undo: (s) => s.trash(notes[i].id))
@@ -126,41 +274,59 @@ class _ClosedViewState extends State<ClosedView> {
 }
 
 class _ClosedRow extends StatelessWidget {
-  const _ClosedRow({super.key, required this.note, required this.trash, required this.onRestore});
+  const _ClosedRow({
+    super.key,
+    required this.note,
+    required this.trash,
+    required this.onRestore,
+    required this.onPreview,
+    this.onPurge,
+  });
 
   final Note note;
   final bool trash;
   final VoidCallback onRestore;
+  final VoidCallback onPreview;
+  final VoidCallback? onPurge;
 
   @override
   Widget build(BuildContext context) {
-    final color = SeqTokens.noteColors[note.color] ?? SeqTokens.noteYellow;
+    final palette = SeqTokens.notePalette(note.color);
     final title = note.title?.trim().isNotEmpty == true
         ? note.title!
         : note.lines.firstWhere((l) => l.trim().isNotEmpty, orElse: () => '（空便签）').trim();
     final when = trash ? note.deletedAt : note.closedAt;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
-      child: Row(children: [
-        Container(width: 14, height: 14, decoration: BoxDecoration(color: color,
-            borderRadius: BorderRadius.circular(3),
-            border: Border.all(color: const Color(0x22000000)))),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14.5)),
-            if (when != null)
-              Text('${trash ? '删除于' : '揭走于'} ${_formatDate(when)}',
-                  style: const TextStyle(fontSize: 12, color: SeqTokens.inkMuted)),
-          ]),
-        ),
-        TextButton(
-          onPressed: onRestore,
-          style: TextButton.styleFrom(foregroundColor: SeqTokens.accentInk),
-          child: Text(trash ? '恢复' : '重新打开'),
-        ),
-      ]),
+    return InkWell(
+      onTap: onPreview,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 11, 10, 11),
+        child: Row(children: [
+          Container(width: 14, height: 14, decoration: BoxDecoration(color: palette.card,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: palette.border))),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+              if (when != null)
+                Text('${trash ? '删除于' : '揭走于'} ${_formatDate(when)}',
+                    style: SeqFonts.monoStyle(fontSize: 11.5, color: SeqTokens.inkMuted)),
+            ]),
+          ),
+          TextButton(
+            onPressed: onRestore,
+            style: TextButton.styleFrom(foregroundColor: SeqTokens.accentInk),
+            child: Text(trash ? '恢复' : '重新打开'),
+          ),
+          if (onPurge != null)
+            TextButton(
+              onPressed: onPurge,
+              style: TextButton.styleFrom(foregroundColor: SeqTokens.dangerInk),
+              child: const Text('彻底删除'),
+            ),
+        ]),
+      ),
     );
   }
 

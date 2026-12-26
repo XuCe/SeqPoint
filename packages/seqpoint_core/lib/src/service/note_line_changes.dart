@@ -37,28 +37,35 @@ Map<int, int> movedNoteLines(List<String> before, List<String> after,
   }
 
   final taken = result.values.toSet();
-  var from = first;
   for (var i = first; i < oldEnd; i++) {
     if (!similar.contains(i) || result.containsKey(i) || oldTitles[i].isEmpty) continue;
-    for (var j = from; j < newEnd; j++) {
-      if (taken.contains(j) || !_lightlyEdited(oldTitles[i], newTitles[j])) continue;
-      result[i] = j;
-      taken.add(j);
-      from = j + 1;
-      break;
+    // 在所有未占用的新行中按相似度与位置查找唯一轻改候选，支持两行对调顺序后仍稳定追踪。
+    int? bestIndex;
+    double bestScore = 0;
+    for (var j = first; j < newEnd; j++) {
+      if (taken.contains(j)) continue;
+      final score = _similarityScore(oldTitles[i], newTitles[j]);
+      if (score >= 0.6 && score > bestScore) {
+        bestScore = score;
+        bestIndex = j;
+      }
+    }
+    if (bestIndex != null) {
+      result[i] = bestIndex;
+      taken.add(bestIndex);
     }
   }
   return result;
 }
 
-/// Two non-empty lines share at least 60% of their characters in order.
-bool _lightlyEdited(String a, String b) {
-  if (a.isEmpty || b.isEmpty) return false;
+/// 返回两行 LCS 相似度（0.0..1.0），低于 0.6 时不视为轻改。
+double _similarityScore(String a, String b) {
+  if (a.isEmpty || b.isEmpty) return 0;
   final x = a.runes.toList();
   final y = b.runes.toList();
   final total = x.length + y.length;
   final shorter = x.length < y.length ? x.length : y.length;
-  if (shorter * 2 * 5 < total * 3) return false;
+  if (shorter * 2 * 5 < total * 3) return 0;
   var previous = List<int>.filled(y.length + 1, 0);
   for (final c in x) {
     final row = List<int>.filled(y.length + 1, 0);
@@ -69,5 +76,5 @@ bool _lightlyEdited(String a, String b) {
     }
     previous = row;
   }
-  return previous[y.length] * 2 * 5 >= total * 3;
+  return previous[y.length] * 2 / total;
 }

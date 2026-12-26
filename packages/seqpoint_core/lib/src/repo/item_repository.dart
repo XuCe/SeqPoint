@@ -2,6 +2,7 @@ import '../db/database.dart';
 import '../model/enums.dart';
 import '../model/item.dart';
 import '../search/search_service.dart';
+import '../sync/attachment_sync_policy.dart';
 import '../sync/sync_outbox.dart';
 import '../sync/operation.dart';
 import '../util/clock.dart';
@@ -37,8 +38,9 @@ class ItemRepository {
         read: () => _syncRow(id), write: () {
     _db.raw.execute(
       'INSERT INTO items (id, note_id, line_index, title, status, priority, '
-      'source, due_at, completed_at, source_ref_json, created_at, updated_at, '
-      'deleted_at, hlc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'source, due_at, completed_at, source_ref_json, recurrence, '
+      'suspended_until, alarm_override, created_at, updated_at, '
+      'deleted_at, hlc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       [
         id,
         item.noteId,
@@ -50,6 +52,9 @@ class ItemRepository {
         item.dueAt == null ? null : encodeTime(item.dueAt!),
         item.completedAt == null ? null : encodeTime(item.completedAt!),
         encodeJsonMap(item.sourceRef?.toJson()),
+        item.recurrence,
+        item.suspendedUntil == null ? null : encodeTime(item.suspendedUntil!),
+        item.alarmOverride.dbValue,
         encodeTime(item.createdAt),
         encodeTime(item.updatedAt),
         item.deletedAt == null ? null : encodeTime(item.deletedAt!),
@@ -80,6 +85,9 @@ class ItemRepository {
     ItemStatus? status = ItemStatus.todo,
     int limit = 500,
     bool withTriggerOnly = false,
+    bool includeSuspended = true,
+    bool suspendedOnly = false,
+    DateTime? now,
   }) {
     final keyword = titleKeyword.trim();
     final statusFilter = status == null ? "status IN ('todo', 'done')" : 'status = ?';
@@ -88,19 +96,35 @@ class ItemRepository {
       AND (due_at IS NOT NULL OR id IN (SELECT item_id FROM reminders
            WHERE enabled = 1 AND mode IN ('exact', 'relative')))
     """ : '';
+    final effectiveNow = now ?? _clock.now();
+    final suspendFilter = suspendedOnly
+        ? "AND status = 'todo' AND suspended_until IS NOT NULL AND suspended_until > ?"
+        : (!includeSuspended
+            ? 'AND (suspended_until IS NULL OR suspended_until <= ?)'
+            : '');
     return _db.raw
       .select('SELECT * FROM items WHERE $statusFilter AND deleted_at IS NULL '
           'AND NOT EXISTS (SELECT 1 FROM notes n '
           'WHERE n.id = items.note_id AND n.deleted_at IS NOT NULL) '
-          '$titleFilter $triggerFilter ORDER BY created_at DESC LIMIT ?',
-          [if (status != null) status.dbValue, if (keyword.isNotEmpty) keyword, limit])
+          '$titleFilter $triggerFilter $suspendFilter ORDER BY created_at DESC LIMIT ?',
+          [
+            if (status != null) status.dbValue,
+            if (keyword.isNotEmpty) keyword,
+            if (suspendedOnly || !includeSuspended) encodeTime(effectiveNow),
+            limit,
+          ])
       .map(RowMappers.item)
       .toList();
   }
 
-  /// 调度必须覆盖全部未完成事项；SQLite LIMIT -1 表示不限制数量。
-  List<Item> remindable({bool withTriggerOnly = false}) =>
-      _withoutIdeas(listItems(limit: -1, withTriggerOnly: withTriggerOnly));
+  /// 调度必须覆盖全部未完成且未挂起事项；SQLite LIMIT -1 表示不限制数量。
+  List<Item> remindable({bool withTriggerOnly = false, DateTime? now}) =>
+      _withoutIdeas(listItems(
+        limit: -1,
+        withTriggerOnly: withTriggerOnly,
+        includeSuspended: false,
+        now: now,
+      ));
 
   List<String> _ideaTagIds() => _db.raw.select('SELECT * FROM tags').map(RowMappers.tag)
       .where((tag) => tag.isIdea).map((tag) => tag.id).toList();
@@ -124,32 +148,39 @@ class ItemRepository {
     return _db.raw.select("""
       SELECT COUNT(*) FROM items i LEFT JOIN notes n ON n.id = i.note_id
       WHERE i.status = 'todo' AND i.deleted_at IS NULL AND n.deleted_at IS NULL
-        AND i.due_at < ? $excludeIdeas
-    """, [encodeTime(end), ...tags]).single.columnAt(0) as int;
+        AND i.due_at < ?
+        AND (i.suspended_until IS NULL OR i.suspended_until <= ?)
+        $excludeIdeas
+    """, [encodeTime(end), encodeTime(day), ...tags]).single.columnAt(0) as int;
   }
 
-  /// 今日视图：当天到期的未完成事项。
-  List<Item> dueOn(DateTime day) {
+  /// 今日视图：当天到期的未完成且未挂起事项。
+  ///
+  /// [asOf] 缺省取 [day] 当天零点，保证历史/未来日历查询不随墙钟漂移。
+  List<Item> dueOn(DateTime day, {DateTime? asOf}) {
     final start = DateTime(day.year, day.month, day.day);
     // 夏令时切换日不一定有 24 小时，结束点取次日的本地零点。
     final end = DateTime(start.year, start.month, start.day + 1);
+    final suspendAt = asOf ?? start;
     return _withoutIdeas(_db.raw
         .select("SELECT * FROM items WHERE status = 'todo' AND deleted_at IS NULL "
             'AND NOT EXISTS (SELECT 1 FROM notes n '
             'WHERE n.id = items.note_id AND n.deleted_at IS NOT NULL) '
+            'AND (suspended_until IS NULL OR suspended_until <= ?) '
             'AND due_at >= ? AND due_at < ? ORDER BY due_at ASC',
-            [encodeTime(start), encodeTime(end)])
+            [encodeTime(suspendAt), encodeTime(start), encodeTime(end)])
         .map(RowMappers.item)
         .toList());
   }
 
-  /// 逾期：截止时间已过且仍未完成。
+  /// 逾期：截止时间已过、未完成且未挂起。
   List<Item> overdue(DateTime now) => _withoutIdeas(_db.raw
       .select("SELECT * FROM items WHERE status = 'todo' AND deleted_at IS NULL "
           'AND NOT EXISTS (SELECT 1 FROM notes n '
           'WHERE n.id = items.note_id AND n.deleted_at IS NOT NULL) '
+          'AND (suspended_until IS NULL OR suspended_until <= ?) '
           'AND due_at IS NOT NULL AND due_at < ? ORDER BY due_at ASC',
-          [encodeTime(now)])
+          [encodeTime(now), encodeTime(now)])
       .map(RowMappers.item)
       .toList());
 
@@ -177,6 +208,11 @@ class ItemRepository {
     required String title,
     required Priority priority,
     required DateTime? dueAt,
+    String? recurrence,
+    bool updateRecurrence = false,
+    DateTime? suspendedUntil,
+    bool updateSuspendedUntil = false,
+    AlarmOverride? alarmOverride,
   }) => _db.transaction(() {
     final latest = byId(original.id);
     if (latest == null || latest.deletedAt != null) {
@@ -185,11 +221,24 @@ class ItemRepository {
     final titleChanged = title != original.title;
     final priorityChanged = priority != original.priority;
     final dueChanged = dueAt?.toUtc() != original.dueAt?.toUtc();
+    final nextRecurrence = updateRecurrence ? recurrence : latest.recurrence;
+    final recurrenceChanged = updateRecurrence && recurrence != original.recurrence;
+    final nextSuspended = updateSuspendedUntil ? suspendedUntil : latest.suspendedUntil;
+    final suspendedChanged = updateSuspendedUntil &&
+        suspendedUntil?.toUtc() != original.suspendedUntil?.toUtc();
+    final alarmChanged = alarmOverride != null && alarmOverride != original.alarmOverride;
     if ((titleChanged && latest.title != original.title && latest.title != title) ||
         (priorityChanged && latest.priority != original.priority &&
             latest.priority != priority) ||
         (dueChanged && latest.dueAt?.toUtc() != original.dueAt?.toUtc() &&
-            latest.dueAt?.toUtc() != dueAt?.toUtc())) {
+            latest.dueAt?.toUtc() != dueAt?.toUtc()) ||
+        (recurrenceChanged && latest.recurrence != original.recurrence &&
+            latest.recurrence != recurrence) ||
+        (suspendedChanged &&
+            latest.suspendedUntil?.toUtc() != original.suspendedUntil?.toUtc() &&
+            latest.suspendedUntil?.toUtc() != suspendedUntil?.toUtc()) ||
+        (alarmChanged && latest.alarmOverride != original.alarmOverride &&
+            latest.alarmOverride != alarmOverride)) {
       return false;
     }
     update(latest.copyWith(
@@ -197,6 +246,11 @@ class ItemRepository {
       priority: priorityChanged ? priority : latest.priority,
       dueAt: dueChanged ? dueAt : latest.dueAt,
       clearDueAt: dueChanged && dueAt == null,
+      recurrence: recurrenceChanged ? nextRecurrence : latest.recurrence,
+      clearRecurrence: recurrenceChanged && nextRecurrence == null,
+      suspendedUntil: suspendedChanged ? nextSuspended : latest.suspendedUntil,
+      clearSuspendedUntil: suspendedChanged && nextSuspended == null,
+      alarmOverride: alarmChanged ? alarmOverride : latest.alarmOverride,
     ));
     return true;
   });
@@ -205,7 +259,8 @@ class ItemRepository {
       read: () => _syncRow(item.id), write: () {
     _db.raw.execute(
       'UPDATE items SET note_id=?, line_index=?, title=?, status=?, priority=?, '
-      'source=?, due_at=?, completed_at=?, source_ref_json=?, updated_at=?, '
+      'source=?, due_at=?, completed_at=?, source_ref_json=?, recurrence=?, '
+      'suspended_until=?, alarm_override=?, updated_at=?, '
       'deleted_at=?, hlc=? WHERE id=?',
       [
         item.noteId,
@@ -217,6 +272,9 @@ class ItemRepository {
         item.dueAt == null ? null : encodeTime(item.dueAt!),
         item.completedAt == null ? null : encodeTime(item.completedAt!),
         encodeJsonMap(item.sourceRef?.toJson()),
+        item.recurrence,
+        item.suspendedUntil == null ? null : encodeTime(item.suspendedUntil!),
+        item.alarmOverride.dbValue,
         encodeTime(_clock.now()),
         item.deletedAt == null ? null : encodeTime(item.deletedAt!),
         item.hlc,
@@ -228,9 +286,21 @@ class ItemRepository {
 
   // ---- 标签关联 ----
 
-  /// 回收站清理调用：先显式捕获关联，再删除事项，保留操作历史。
+  /// 回收站清理调用：先显式捕获关联与附件墓碑，再删除事项，保留操作历史。
   void purge(String id) => SyncOutbox(_db, clock: _clock).capture('item', id,
       read: () => _syncRow(id), write: () {
+    final attachmentPolicy = AttachmentSyncPolicy(_db);
+    final itemAttachments = _db.raw.select(
+      'SELECT id FROM attachments WHERE item_id = ?',
+      [id],
+    );
+    for (final att in itemAttachments) {
+      final attId = att['id'] as String;
+      attachmentPolicy.capture(
+        attId,
+        () => _db.raw.execute('DELETE FROM attachments WHERE id = ?', [attId]),
+      );
+    }
     setTags(id, const []);
     _db.raw.execute("DELETE FROM search_index WHERE object_type = 'item' AND object_id = ?", [id]);
     _db.raw.execute('DELETE FROM items WHERE id = ?', [id]);

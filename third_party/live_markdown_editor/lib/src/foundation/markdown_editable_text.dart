@@ -850,6 +850,7 @@ final class MarkdownEditableTextState extends State<MarkdownEditableText> {
       topRight = false;
     }
     final actions = contextMenuButtonItems;
+    final zh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
     unawaited(
       NativeToolboxMenu.showMenu(
         anchorRect: anchor,
@@ -860,11 +861,11 @@ final class MarkdownEditableTextState extends State<MarkdownEditableText> {
               label:
                   item.label ??
                   switch (item.type) {
-                    ContextMenuButtonType.cut => 'Cut',
-                    ContextMenuButtonType.copy => 'Copy',
-                    ContextMenuButtonType.paste => 'Paste',
-                    ContextMenuButtonType.selectAll => 'Select all',
-                    _ => 'Action',
+                    ContextMenuButtonType.cut => zh ? '剪切' : 'Cut',
+                    ContextMenuButtonType.copy => zh ? '复制' : 'Copy',
+                    ContextMenuButtonType.paste => zh ? '粘贴' : 'Paste',
+                    ContextMenuButtonType.selectAll => zh ? '全选' : 'Select all',
+                    _ => zh ? '操作' : 'Action',
                   },
             ),
         ],
@@ -1108,6 +1109,16 @@ final class MarkdownEditableTextState extends State<MarkdownEditableText> {
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    // SeqPoint patch: do not intercept navigation/editing keys while an IME
+    // composition is active; mutating controller.value cancels composition on
+    // Windows.
+    final currentValue = widget.controller.value;
+    final isComposing =
+        currentValue.isComposingRangeValid &&
+        !currentValue.composing.isCollapsed;
+    if (isComposing || event.logicalKey == LogicalKeyboardKey.process) {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey != LogicalKeyboardKey.arrowUp &&

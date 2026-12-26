@@ -18,6 +18,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::PostMessageW(HWND_BROADCAST, GatewayInviteMessage(), 0, 0);
     return EXIT_SUCCESS;
   }
+  if (already_running && command_line_arguments.empty()) {
+    // Wake the existing main window instead of contending for the SQLite lock.
+    ::PostMessageW(HWND_BROADCAST, ActivateMainMessage(), 0, 0);
+    return EXIT_SUCCESS;
+  }
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.

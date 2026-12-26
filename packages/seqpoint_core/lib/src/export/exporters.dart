@@ -144,6 +144,14 @@ class MarkdownExporter implements Exporter {
     final notes = NoteRepository(_db, clock: _clock);
     final items = ItemRepository(_db, clock: _clock);
     final tags = TagRepository(_db);
+    final tagNamesById = {for (final t in tags.all()) t.id: t.name};
+    final itemTagsMap = <String, List<String>>{};
+    for (final row in _db.raw.select('SELECT item_id, tag_id FROM item_tags')) {
+      final name = tagNamesById[row['tag_id'] as String];
+      if (name != null) {
+        itemTagsMap.putIfAbsent(row['item_id'] as String, () => []).add(name);
+      }
+    }
 
     final all = [
       ...notes.active(),
@@ -158,7 +166,7 @@ class MarkdownExporter implements Exporter {
       buffer.writeln('# $title');
       buffer.writeln();
       buffer.writeln('> 创建于 ${_formatDate(note.createdAt)}'
-          '${note.isClosed ? ' · 已关闭于 ${_formatDate(note.closedAt!)}' : ''}');
+          '${note.isClosed && note.closedAt != null ? ' · 已关闭于 ${_formatDate(note.closedAt!)}' : ''}');
       buffer.writeln();
 
       // 事项按行号回填到原文对应位置，其余行原样保留。
@@ -172,13 +180,13 @@ class MarkdownExporter implements Exporter {
           continue;
         }
         rendered.add(item.id);
-        buffer.writeln(_itemLine(item, items, tags, body: Note.lineBody(lines[i])));
+        buffer.writeln(_itemLine(item, itemTagsMap, body: Note.lineBody(lines[i])));
       }
 
       // 重复、越界或没有行号的事项也必须保留。
       final orphans = noteItems.where((i) => !rendered.contains(i.id));
       for (final item in orphans) {
-        buffer.writeln(_itemLine(item, items, tags));
+        buffer.writeln(_itemLine(item, itemTagsMap));
       }
 
       final fileName = _safeFileName(title);
@@ -191,7 +199,7 @@ class MarkdownExporter implements Exporter {
         .map(RowMappers.item).toList();
     if (standalone.isNotEmpty) {
       final content = ['# 独立事项', '',
-        ...standalone.map((item) => _itemLine(item, items, tags)), ''].join('\n');
+        ...standalone.map((item) => _itemLine(item, itemTagsMap)), ''].join('\n');
       files['standalone-items.md'] = content;
       indexLines.add('- [独立事项](standalone-items.md)');
     }
@@ -207,10 +215,11 @@ class MarkdownExporter implements Exporter {
     return '- [$label]($destination)';
   }
 
-  String _itemLine(Item item, ItemRepository items, TagRepository tags, {String? body}) {
+  String _itemLine(Item item, Map<String, List<String>> itemTagsMap, {String? body}) {
     final box = item.status == ItemStatus.done ? '[x]' : '[ ]';
-    final tagNames = items.tagIdsOf(item.id).map((id) => tags.byId(id)?.name)
-        .whereType<String>().map((name) => '#$name').join(' ');
+    final tagNames = (itemTagsMap[item.id] ?? const <String>[])
+        .map((name) => '#$name')
+        .join(' ');
     final due = item.dueAt == null ? '' : ' (${_formatDate(item.dueAt!)})';
     final text = body ?? item.title;
     final title = item.status == ItemStatus.canceled ? '~~$text~~ · 已取消' : text;

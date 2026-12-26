@@ -7,8 +7,11 @@ import '../db/database.dart';
 import '../repo/item_repository.dart';
 import '../repo/note_repository.dart';
 import '../repo/tag_repository.dart';
+import '../model/reminder.dart';
 import '../repo/activity_repository.dart';
+import '../repo/reminder_repository.dart';
 import '../util/clock.dart';
+import '../util/ids.dart';
 import 'organize_proposal.dart';
 
 /// 把用户确认后的提案事务写入业务对象，原文保持不变。
@@ -48,14 +51,46 @@ class OrganizeApplier {
         }
         if (existing != null || occupied.contains(line)) continue;
         final now = _clock.now();
-        final item = repository.insert(Item(id: candidate.id, noteId: note.id,
-            lineIndex: candidate.lineIndex, title: title, status: ItemStatus.todo,
-            priority: candidate.important ? Priority.p1 : Priority.p4, source: ItemSource.ai,
-            dueAt: candidate.dueAt, createdAt: now, updatedAt: now));
+        final item = repository.insert(Item(
+          id: candidate.id,
+          noteId: note.id,
+          lineIndex: candidate.lineIndex,
+          title: title,
+          status: ItemStatus.todo,
+          priority: candidate.important ? Priority.p1 : Priority.p4,
+          source: ItemSource.ai,
+          dueAt: candidate.dueAt,
+          recurrence: candidate.recurrence,
+          alarmOverride: candidate.alarmOverride,
+          createdAt: now,
+          updatedAt: now,
+        ));
+        if (candidate.dueAt != null && candidate.stageOffsetsMinutes.isNotEmpty) {
+          final reminderRepo = ReminderRepository(_db);
+          for (final offset in candidate.stageOffsetsMinutes.toSet()) {
+            final fireAt = candidate.dueAt!.add(Duration(minutes: offset));
+            if (!fireAt.isAfter(now)) continue;
+            reminderRepo.insert(Reminder(
+              id: newId(),
+              itemId: item.id,
+              mode: ReminderMode.relative,
+              offsetMinutes: offset,
+              isStrong: candidate.alarmOverride == AlarmOverride.on,
+            ));
+          }
+        }
         final tags = TagRepository(_db);
         for (final entry in {TagKind.project: candidate.projectTagName, TagKind.type: candidate.typeTagName}.entries) {
           if (entry.value == null) continue;
-          final tag = tags.upsert(name: entry.value!.trim(), kind: entry.key);
+          final rawName = entry.value!.trim();
+          final tag = entry.key == TagKind.type && builtinTypeTags.contains(rawName)
+              ? (tags.all().where((t) =>
+                      t.kind == TagKind.type &&
+                      t.builtin &&
+                      (t.name == rawName || t.logicalName == rawName))
+                  .firstOrNull ??
+                  tags.upsert(name: rawName, kind: entry.key))
+              : tags.upsert(name: rawName, kind: entry.key);
           repository.addTag(item.id, tag.id);
         }
         created.add(item);

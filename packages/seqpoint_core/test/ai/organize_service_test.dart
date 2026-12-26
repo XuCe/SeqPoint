@@ -96,11 +96,14 @@ void main() {
         knownProjectTags: ['项目A'], alreadyOrganizedLines: {3});
     final proposal = result.valueOrNull!;
     expect(proposal.sourceContent, source.rawContent); expect(provider.calls, 0);
-    expect(proposal.items, hasLength(1));
-    final item = proposal.items.single;
-    expect(item.lineIndex, 0); expect(item.title, '明天交报表');
+    expect(proposal.items, hasLength(2));
+    final item = proposal.items.first;
+    expect(item.lineIndex, 0); expect(item.title, '交报表');
     expect(item.important, isTrue); expect(item.projectTagName, '项目A');
     expect(item.dueAt, DateTime(2026, 10, 26, 9)); expect(item.recurrence, isNull);
+    final recurring = proposal.items[1];
+    expect(recurring.lineIndex, 2); expect(recurring.title, '备份');
+    expect(recurring.recurrence, 'daily');
   });
   test('项目新词至少两个未整理候选使用才建议，单项新词不造标签', () async {
     final provider = _Provider({'items': [

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:seqpoint_core/seqpoint_core.dart';
 import 'package:test/test.dart';
 
@@ -11,7 +12,7 @@ void main() {
     final file = File('${root.path}/acks/pc.json'), old = await File('${root.path}/acks/pc.json').readAsBytes();
     final failing = VaultStore(root: root, deviceId: 'pc', codec: const PlainSegmentCodec(),
         writeAckBytes: (temp, bytes) async {
-      expect(temp.path, isNot(file.path)); expect(temp.parent.path, file.parent.path);
+      expect(temp.path, isNot(file.path)); expect(p.equals(temp.parent.path, file.parent.path), isTrue);
       await temp.writeAsBytes(bytes.take(bytes.length ~/ 2).toList(), flush: true);
       throw const FileSystemException('forced partial ACK');
     });

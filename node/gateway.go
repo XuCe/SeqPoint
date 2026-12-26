@@ -93,8 +93,9 @@ func (g *gateway) close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, n := range g.nodes {
-		n.root.Close()
+		n.retire()
 	}
+	g.nodes = map[string]*Node{}
 	g.store.root.Close()
 }
 
@@ -109,10 +110,50 @@ func (g *gateway) saveVault(next gatewayRegistry, v gatewayVault) error {
 		return err
 	}
 	if prev := g.nodes[v.VaultID]; prev != nil {
-		n.nonces = prev.nonces
+		n.replay = prev.replay
 		n.lastGC = prev.lastGC
-		prev.root.Close()
+		prev.retire()
 	}
 	g.nodes[v.VaultID] = n
+	return nil
+}
+
+// reloadRegistry 在偶发写盘失败触发 registryFailed 后，允许管理员从磁盘重新加载并恢复服务。
+func (g *gateway) reloadRegistry() error {
+	data, err := g.store.root.ReadFile("registry.json")
+	if err != nil {
+		return fmt.Errorf("read gateway registry: %w", err)
+	}
+	var reg gatewayRegistry
+	if err = json.Unmarshal(data, &reg); err != nil || reg.Vaults == nil || reg.Invites == nil {
+		return fmt.Errorf("invalid gateway registry")
+	}
+	nextNodes := make(map[string]*Node, len(reg.Vaults))
+	for id, v := range reg.Vaults {
+		if id != v.VaultID || !devicePattern.MatchString(id) || v.Revoked == nil {
+			for _, n := range nextNodes {
+				n.retire()
+			}
+			return fmt.Errorf("invalid vault registry")
+		}
+		n, err := newNode(v.Config, filepath.Join(g.directory, "vaults", id))
+		if err != nil {
+			for _, created := range nextNodes {
+				created.retire()
+			}
+			return fmt.Errorf("restore vault: %w", err)
+		}
+		if prev := g.nodes[id]; prev != nil {
+			n.replay = prev.replay
+			n.lastGC = prev.lastGC
+		}
+		nextNodes[id] = n
+	}
+	for _, prev := range g.nodes {
+		prev.retire()
+	}
+	g.registry = reg
+	g.nodes = nextNodes
+	g.registryFailed = false
 	return nil
 }

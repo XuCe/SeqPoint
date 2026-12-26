@@ -124,5 +124,24 @@ class GatewayMailbox {
     return utf8.decode(bytes);
   }
 
+  /// 主机取消或离开页面时主动释放服务端配对信箱，避免重试 4 次撞上限。
+  Future<void> closeBox({
+    required String vault,
+    required String device,
+    required Ed25519Signer signer,
+  }) async {
+    final key = base64Encode(signer.publicKey);
+    final signature = await signer.sign(utf8.encode([
+      'seqpoint-gateway-pair-close-v1', origin, vault, device, key, id,
+    ].join('\n')));
+    await _send('DELETE', '/v1/pair/$id', jsonEncode({
+      'Vault': vault,
+      'Device': device,
+      'PublicKey': key,
+      'Session': id,
+      'Signature': base64Encode(signature),
+    }));
+  }
+
   void close() => _client.close(force: true);
 }

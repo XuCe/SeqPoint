@@ -262,21 +262,76 @@ class RelayTransport implements VaultTransport {
     }
   }
 
-  /// 云端当前暂存量，设置页展示用。
-  Future<Result<int>> usedBytes() async {
+  /// 云端当前暂存量与配额，设置页展示用。旧节点未返回 `quota_bytes` 时配额为 null。
+  Future<Result<({int usedBytes, int? quotaBytes})>> quotaUsage() async {
     final result = await _request('GET', 'usage', '', const []);
     if (result is Err<List<int>>) {
       return Err(result.code, message: result.message);
     }
     try {
-      final used =
-          (jsonDecode(utf8.decode((result as Ok<List<int>>).value))
-                  as Map)['used_bytes']
-              as int;
-      if (used < 0) throw const FormatException('Invalid usage');
-      return Ok(used);
+      final json = jsonDecode(utf8.decode((result as Ok<List<int>>).value)) as Map;
+      final used = json['used_bytes'];
+      final quota = json['quota_bytes'];
+      if (used is! int || used < 0) throw const FormatException('Invalid usage');
+      final parsedQuota = quota is int && quota > 0 ? quota : null;
+      return Ok((usedBytes: used, quotaBytes: parsedQuota));
     } catch (error) {
       return Err('relay_invalid_usage', cause: error);
+    }
+  }
+
+  /// 云端当前暂存量，设置页展示用。
+  Future<Result<int>> usedBytes() async {
+    final result = await quotaUsage();
+    if (result is Err<({int usedBytes, int? quotaBytes})>) {
+      return Err(result.code, message: result.message);
+    }
+    return Ok((result as Ok<({int usedBytes, int? quotaBytes})>).value.usedBytes);
+  }
+
+  /// 探测网关连通性与往返延迟（调用无鉴权的 `/v1/whoami`，不含任何笔记数据）。
+  static Future<Result<({int latencyMs, String? ip, String? region})>> probeGateway(
+    String origin, {
+    HttpClient? httpClient,
+  }) async {
+    final uri = Uri.tryParse(origin.trim());
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty) {
+      return const Err('invalid_origin', message: '网关地址无效');
+    }
+    final ownsClient = httpClient == null;
+    final client = httpClient ?? (HttpClient()..connectionTimeout = const Duration(seconds: 6));
+    final watch = Stopwatch()..start();
+    try {
+      final target = uri.replace(path: '/v1/whoami', query: '');
+      final req = await client.getUrl(target).timeout(const Duration(seconds: 6));
+      req.followRedirects = false;
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      watch.stop();
+      final bytes = <int>[];
+      await for (final chunk in resp.timeout(const Duration(seconds: 6))) {
+        if (bytes.length + chunk.length > 4096) break;
+        bytes.addAll(chunk);
+      }
+      if (resp.statusCode != 200) {
+        return Err('probe_http_${resp.statusCode}', message: '网关返回 HTTP ${resp.statusCode}');
+      }
+      String? ip, region;
+      try {
+        final decoded = jsonDecode(utf8.decode(bytes));
+        if (decoded is Map) {
+          final rawIp = decoded['ip'];
+          final rawRegion = decoded['region'];
+          if (rawIp is String && rawIp.trim().isNotEmpty) ip = rawIp.trim();
+          if (rawRegion is String && rawRegion.trim().isNotEmpty) region = rawRegion.trim();
+        }
+      } catch (_) {}
+      return Ok((latencyMs: watch.elapsedMilliseconds, ip: ip, region: region));
+    } catch (error) {
+      return Err('probe_failed', message: '无法连接同步网关：$error', cause: error);
+    } finally {
+      if (ownsClient) client.close(force: true);
     }
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:live_markdown_editor/live_markdown_editor.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import 'voice_input_page.dart';
@@ -34,10 +35,16 @@ class VoiceInputButton extends StatelessWidget {
                 ? selection.start
                 : current.text.length;
             final end = selection.isValid ? selection.end : current.text.length;
-            controller.value = TextEditingValue(
+            final nextValue = TextEditingValue(
               text: current.text.replaceRange(start, end, text),
               selection: TextSelection.collapsed(offset: start + text.length),
             );
+            final target = controller;
+            if (target is MarkdownEditorController) {
+              target.applyEditingValue(nextValue);
+            } else {
+              target.value = nextValue;
+            }
           },
   );
 }

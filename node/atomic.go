@@ -38,11 +38,7 @@ func (n *Node) atomicWrite(path string, body []byte) (result error) {
 	}
 	// Persist both the rename and any newly created ancestor directories.
 	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
-		directory, err := n.root.Open(parent)
-		if err != nil {
-			return fmt.Errorf("open parent for sync: %w", err)
-		}
-		if err := errors.Join(directory.Sync(), directory.Close()); err != nil {
+		if err := syncDirPath(n.root, parent); err != nil {
 			return fmt.Errorf("persist directory: %w", err)
 		}
 		if parent == "." {

@@ -36,6 +36,10 @@ Future<void> main(List<String> args) async {
           if (ready) await _showSticky();
           return;
         }
+        if (call.method == 'data_changed') {
+          windows.emitLocalDataChanged();
+          return;
+        }
         if (call.method != 'close_self') throw UnsupportedError(call.method);
         await geometry.close();
       });

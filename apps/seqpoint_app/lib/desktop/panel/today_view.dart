@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:seqpoint_core/seqpoint_core.dart';
 
 import '../../app/app_scope.dart';
+import '../../settings/reminder_policy_store.dart';
+import '../../shared/conflict_banner.dart';
 import '../../shared/item_editor_page.dart';
 import '../../shared/item_tile.dart';
 import '../../shared/open_note.dart';
@@ -15,7 +19,12 @@ import '../../theme/seq_tokens.dart';
 /// 左栏：问候 → 随手记输入框 → 今天的时间线（逾期在上、"现在"指示线、
 /// 今日已完成收在末尾）。右栏：待整理的便签、进行中的便签、晚间汇总。
 class TodayView extends StatefulWidget {
-  const TodayView({super.key, this.onChanged, this.revision = 0, this.composerFocus});
+  const TodayView({
+    super.key,
+    this.onChanged,
+    this.revision = 0,
+    this.composerFocus,
+  });
 
   final VoidCallback? onChanged;
 
@@ -75,8 +84,20 @@ class _TodayViewState extends State<TodayView> {
   }
 
   void _toggle(Item item) {
-    AppScope.of(context).noteService.toggleItem(item.id);
+    final scope = AppScope.of(context);
+    final res = scope.noteService.toggleItemWithRollover(item.id);
+    unawaited(scope.windows?.notifyDataChanged() ?? Future<void>.value());
+    scope.sync?.requestSync();
     _changed();
+    final next = res.nextRecurring;
+    if (next != null && next.dueAt != null && mounted) {
+      final d = next.dueAt!.toLocal();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('已生成下期事项：${d.month}/${d.day}')),
+        );
+    }
   }
 
   Future<void> _edit(Item item) async {
@@ -92,7 +113,8 @@ class _TodayViewState extends State<TodayView> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('打开便签失败，请重试。已保存的内容仍在。')));
+          const SnackBar(content: Text('打开便签失败，请重试。已保存的内容仍在。')),
+        );
       }
     }
   }
@@ -102,12 +124,19 @@ class _TodayViewState extends State<TodayView> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
-        content: Text(itemCount == 0 ? '已记下，存成了一张便签' : '已记下，$itemCount 件事项排进了时间线'),
+        content: Text(
+          itemCount == 0 ? '已记下，存成了一张便签' : '已记下，$itemCount 件事项排进了时间线',
+        ),
         action: SnackBarAction(label: '打开', onPressed: () => _open(note)),
       ));
   }
 
-  ItemTile _tile(Item item, {required bool first, required bool last, String? label}) {
+  ItemTile _tile(
+    Item item, {
+    required bool first,
+    required bool last,
+    String? label,
+  }) {
     final scope = AppScope.of(context);
     final noteId = item.noteId;
     final source = noteId == null ? null : scope.notes.byId(noteId);
@@ -133,9 +162,16 @@ class _TodayViewState extends State<TodayView> {
     var index = 0;
     for (final item in _overdue) {
       final due = item.dueAt!.toLocal();
-      final sameDay = due.year == now.year && due.month == now.month && due.day == now.day;
-      rows.add(_tile(item, first: index == 0, last: index == total - 1,
-          label: sameDay ? formatClock(due) : '${due.month}/${due.day}'));
+      final sameDay =
+          due.year == now.year && due.month == now.month && due.day == now.day;
+      rows.add(
+        _tile(
+          item,
+          first: index == 0,
+          last: index == total - 1,
+          label: sameDay ? formatClock(due) : '${due.month}/${due.day}',
+        ),
+      );
       index++;
     }
     var markerPlaced = false;
@@ -160,36 +196,77 @@ class _TodayViewState extends State<TodayView> {
     final main = <Widget>[
       SeqPageHeader(
         eyebrow: '${now.month} 月 ${now.day} 日 ${weekdayName(now)}',
-        title: remaining == 0 ? '今天没有待办了' : '${greetingOf(now)}，今天还有 $remaining 件事',
+        title: remaining == 0
+            ? '今天没有待办了'
+            : '${greetingOf(now)}，今天还有 $remaining 件事',
       ),
-      const SizedBox(height: 20),
+      const SizedBox(height: 22),
       QuickComposer(onSaved: _saved, focusNode: widget.composerFocus),
       const SizedBox(height: 28),
-      Row(children: [
-        Text('今天的序列', style: theme.textTheme.titleMedium?.copyWith(
-            fontFamily: SeqFonts.serif.first, fontFamilyFallback: SeqFonts.serif,
-            fontWeight: FontWeight.w700, fontSize: 17)),
-        const SizedBox(width: 10),
-        if (_overdue.isNotEmpty)
-          SeqBadge('逾期 ${_overdue.length}', tone: SeqBadgeTone.danger),
-        const Spacer(),
-        if (_completed.isNotEmpty)
-          Text('今天已完成 ${_completed.length} 件',
-              style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5)),
-      ]),
-      const SizedBox(height: 10),
+      ConflictBanner(
+        conflicts: detectScheduleConflicts([..._overdue, ..._due], now),
+        onTapItem: _edit,
+      ),
+      Row(
+        children: [
+          Text(
+            '今天的序列',
+            style: SeqFonts.serifStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: SeqTokens.ink,
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (_overdue.isNotEmpty)
+            SeqBadge('逾期 ${_overdue.length}', tone: SeqBadgeTone.danger),
+          const Spacer(),
+          if (_completed.isNotEmpty)
+            Text(
+              '今天已完成 ${_completed.length} 件',
+              style: theme.textTheme.bodySmall?.copyWith(fontSize: 12.5),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
       ..._timeline(now),
       if (_due.isEmpty && _overdue.isEmpty)
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 36),
-          child: Center(child: Text(_emptyHint(context), style: theme.textTheme.bodySmall)),
+          padding: const EdgeInsets.symmetric(vertical: 40),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.wb_sunny_outlined,
+                  size: 28,
+                  color: SeqTokens.inkFaint,
+                ),
+                const SizedBox(height: 10),
+                Text(_emptyHint(context), style: theme.textTheme.bodySmall),
+              ],
+            ),
+          ),
         ),
       if (_completed.isNotEmpty) ...[
-        const SizedBox(height: 18),
-        Text('今日已完成', style: theme.textTheme.labelSmall),
-        const SizedBox(height: 4),
+        const SizedBox(height: 22),
+        const Divider(height: 1, color: SeqTokens.line),
+        const SizedBox(height: 14),
+        Text(
+          '今日已完成',
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w500,
+            color: SeqTokens.inkMuted,
+          ),
+        ),
+        const SizedBox(height: 6),
         for (final item in _completed)
-          ItemTile(item: item, onToggle: () => _toggle(item), onTap: () => _edit(item)),
+          ItemTile(
+            item: item,
+            onToggle: () => _toggle(item),
+            onTap: () => _edit(item),
+          ),
       ],
     ];
 
@@ -205,30 +282,62 @@ class _TodayViewState extends State<TodayView> {
       const _DigestCard(),
     ];
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 1040;
-      if (!wide) {
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(36, 28, 36, 28),
-          children: [...main, const SizedBox(height: 28), ...side],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 1040;
+        if (!wide) {
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(36, 30, 36, 28),
+            children: [
+              Align(
+                alignment: Alignment.topLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 700),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: main,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 28),
+              ...side,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(44, 32, 36, 32),
+                children: [
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 700),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: main,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              width: 320,
+              decoration: const BoxDecoration(
+                border: Border(left: BorderSide(color: SeqTokens.line)),
+              ),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 32, 20, 28),
+                children: side,
+              ),
+            ),
+          ],
         );
-      }
-      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(40, 30, 32, 32),
-            children: main,
-          ),
-        ),
-        SizedBox(
-          width: 320,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(0, 30, 32, 32),
-            children: side,
-          ),
-        ),
-      ]);
-    });
+      },
+    );
   }
 
   /// 全局快捷键只在有独立窗口服务的桌面（macOS / Windows）注册，
@@ -241,25 +350,6 @@ class _TodayViewState extends State<TodayView> {
   }
 }
 
-class _SideTitle extends StatelessWidget {
-  const _SideTitle(this.text, {this.trailing});
-
-  final String text;
-  final String? trailing;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Row(children: [
-          Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-              color: SeqTokens.inkSoft)),
-          const Spacer(),
-          if (trailing != null)
-            Text(trailing!, style: const TextStyle(fontSize: 12, color: SeqTokens.inkMuted)),
-        ]),
-      );
-}
-
 class _UnorganizedCard extends StatelessWidget {
   const _UnorganizedCard({required this.notes, required this.onOpen});
 
@@ -269,22 +359,86 @@ class _UnorganizedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SeqCard(
         color: SeqTokens.accentSoft,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            const Icon(Icons.auto_awesome_outlined, size: 16, color: SeqTokens.accentInk),
-            const SizedBox(width: 8),
-            Expanded(child: Text('${notes.length} 张便签还没整理',
-                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700,
-                    color: SeqTokens.accentInk))),
-          ]),
-          const SizedBox(height: 4),
-          const Text('打开后点"整理"，把里面的事拆出来、排上时间。',
-              style: TextStyle(fontSize: 12.5, color: SeqTokens.inkSoft, height: 1.5)),
-          const SizedBox(height: 6),
-          for (final entry in notes.take(3))
-            _NoteLink(note: entry.note, onTap: () => onOpen(entry.note)),
-        ]),
+        borderColor: SeqTokens.accentRing.withValues(alpha: 0.40),
+        shadows: SeqTokens.cardShadow,
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.auto_awesome_outlined,
+                  size: 16,
+                  color: SeqTokens.accentInk,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${notes.length} 张便签还没整理',
+                    style: SeqFonts.serifStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: SeqTokens.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              '打开后点"整理"，把里面的事拆出来、排上时间。',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: SeqTokens.inkSoft,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (final entry in notes.take(3))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: SeqTokens.raised.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(9),
+                  child: InkWell(
+                    onTap: () => onOpen(entry.note),
+                    borderRadius: BorderRadius.circular(9),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: SeqTokens.accentRing.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          _ColorSquare(colorKey: entry.note.color),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              _noteTitle(entry.note),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                color: SeqTokens.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       );
 }
 
@@ -296,80 +450,216 @@ class _ActiveNotes extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SeqCard(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _SideTitle('进行中的便签', trailing: '${notes.length}'),
-          for (final entry in notes.take(6))
-            _NoteLink(
-              note: entry.note,
-              trailing: entry.done == entry.total ? '可揭走' : '${entry.done}/${entry.total}',
-              progress: entry.done / entry.total,
-              onTap: () => onOpen(entry.note),
+        padding: const EdgeInsets.fromLTRB(16, 15, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  '进行中的便签',
+                  style: SeqFonts.serifStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: SeqTokens.ink,
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: SeqTokens.chrome,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${notes.length}',
+                    style: SeqFonts.monoStyle(
+                      fontSize: 11.5,
+                      color: SeqTokens.inkMuted,
+                    ),
+                  ),
+                ),
+              ],
             ),
-        ]),
+            const SizedBox(height: 10),
+            for (final entry in notes.take(6))
+              _ActiveNoteRow(entry: entry, onTap: () => onOpen(entry.note)),
+          ],
+        ),
       );
 }
 
-class _NoteLink extends StatelessWidget {
-  const _NoteLink({required this.note, required this.onTap, this.trailing, this.progress});
+class _ActiveNoteRow extends StatelessWidget {
+  const _ActiveNoteRow({required this.entry, required this.onTap});
 
-  final Note note;
+  final WallNote entry;
   final VoidCallback onTap;
-  final String? trailing;
-  final double? progress;
 
   @override
   Widget build(BuildContext context) {
-    final color = SeqTokens.noteColors[note.color] ?? SeqTokens.noteYellow;
-    final title = note.title?.trim().isNotEmpty == true
-        ? note.title!
-        : note.lines.firstWhere((l) => l.trim().isNotEmpty, orElse: () => '（空便签）').trim();
+    final palette = SeqTokens.notePalette(entry.note.color);
+    final complete = entry.done == entry.total;
+    final progress = entry.total == 0 ? 0.0 : entry.done / entry.total;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-        child: Row(children: [
-          Container(width: 12, height: 12, decoration: BoxDecoration(
-              color: color, borderRadius: BorderRadius.circular(3),
-              border: Border.all(color: const Color(0x22000000)))),
-          const SizedBox(width: 10),
-          Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13.5))),
-          if (progress != null) ...[
-            const SizedBox(width: 8),
-            SizedBox(width: 36, child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: LinearProgressIndicator(value: progress, minHeight: 3,
-                  backgroundColor: SeqTokens.line, color: SeqTokens.accentInk),
-            )),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                _ColorSquare(colorKey: entry.note.color),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    _noteTitle(entry.note),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                      color: SeqTokens.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                complete
+                    ? const Text(
+                        '可揭走',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: SeqTokens.syncDot,
+                        ),
+                      )
+                    : Text(
+                        '${entry.done}/${entry.total}',
+                        style: SeqFonts.monoStyle(
+                          fontSize: 11.5,
+                          color: SeqTokens.inkMuted,
+                        ),
+                      ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 4,
+                backgroundColor: SeqTokens.chrome,
+                color: complete
+                    ? SeqTokens.syncDot
+                    : palette.ink.withValues(alpha: 0.65),
+              ),
+            ),
           ],
-          if (trailing != null) ...[
-            const SizedBox(width: 8),
-            Text(trailing!, style: const TextStyle(fontSize: 12, color: SeqTokens.inkMuted)),
-          ],
-        ]),
+        ),
       ),
     );
   }
 }
 
-class _DigestCard extends StatelessWidget {
+class _ColorSquare extends StatelessWidget {
+  const _ColorSquare({this.colorKey});
+
+  final String? colorKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = SeqTokens.notePalette(colorKey);
+    return Container(
+      width: 12,
+      height: 12,
+      decoration: BoxDecoration(
+        color: palette.card,
+        borderRadius: BorderRadius.circular(3.5),
+        border: Border.all(color: palette.border),
+      ),
+    );
+  }
+}
+
+String _noteTitle(Note note) => note.title?.trim().isNotEmpty == true
+    ? note.title!.trim()
+    : note.lines
+        .firstWhere((l) => l.trim().isNotEmpty, orElse: () => '（空便签）')
+        .trim();
+
+class _DigestCard extends StatefulWidget {
   const _DigestCard();
 
   @override
-  Widget build(BuildContext context) => const SeqCard(
+  State<_DigestCard> createState() => _DigestCardState();
+}
+
+class _DigestCardState extends State<_DigestCard> {
+  ReminderPolicy _policy = const ReminderPolicy();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final store = await ReminderPolicyStore.open();
+      if (mounted) setState(() => _policy = store.read());
+    } catch (_) {}
+  }
+
+  static String _fmt(TimeOfDayValue t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) => SeqCard(
         color: SeqTokens.chrome,
-        padding: EdgeInsets.fromLTRB(16, 14, 16, 14),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(Icons.notifications_none, size: 17, color: SeqTokens.inkMuted),
-          SizedBox(width: 10),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('20:00 晚间汇总会再提醒你未完成的事',
-                style: TextStyle(fontSize: 12.5, color: SeqTokens.inkSoft, height: 1.55)),
-            Text('勿扰 22:00–08:00',
-                style: TextStyle(fontSize: 12, color: SeqTokens.inkMuted, height: 1.55)),
-          ])),
-        ]),
+        borderColor: SeqTokens.line,
+        padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(
+                Icons.notifications_none,
+                size: 16,
+                color: SeqTokens.inkMuted,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _policy.digestEnabled
+                        ? '${_fmt(_policy.digestAt)} 晚间汇总会再提醒你未完成的事'
+                        : '晚间汇总提醒已关闭',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: SeqTokens.inkSoft,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '勿扰 ${_fmt(_policy.quietStart)}–${_fmt(_policy.quietEnd)}',
+                    style: SeqFonts.monoStyle(
+                      fontSize: 11,
+                      color: SeqTokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       );
 }

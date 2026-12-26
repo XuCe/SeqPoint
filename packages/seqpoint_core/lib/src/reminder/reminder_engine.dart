@@ -67,7 +67,7 @@ class ReminderEngine {
     DateTime? at,
   }) {
     final now = at ?? _clock.now();
-    if (!item.isOpen) return const [];
+    if (!item.isOpen || item.isSuspendedAt(now)) return const [];
     if (isIdea) return const [];
 
     final plans = <ReminderPlan>[];
@@ -156,7 +156,8 @@ class ReminderEngine {
   /// 晚间汇总：把未完成事项聚成一条。返回 null 表示今晚无需汇总。
   ReminderPlan? planDigest(List<Item> openItems, {DateTime? at}) {
     final now = at ?? _clock.now();
-    final pending = openItems.where((i) => i.isOpen).toList();
+    final pending =
+        openItems.where((i) => i.isOpen && !i.isSuspendedAt(now)).toList();
     if (pending.isEmpty) return null;
 
     final fireAt = policy.digestAt.onDay(now);

@@ -13,13 +13,18 @@ class AddDeviceSession extends ChangeNotifier {
   DateTime? _expiresAt;
   String? _error, _joinedDevice;
   bool _cancelled = false;
+  bool _receiptPending = false;
+  bool _receiptFailed = false;
   GatewayMailbox? _mailbox;
+  String? _openedVault;
 
   AddDeviceStage get stage => _stage;
   DeviceJoinLink? get link => _link;
   DateTime? get expiresAt => _expiresAt;
   String? get error => _error;
   String? get joinedDevice => _joinedDevice;
+  bool get receiptPending => _receiptPending;
+  bool get receiptFailed => _receiptFailed;
   bool get active =>
       !_cancelled && _stage != AddDeviceStage.done && _stage != AddDeviceStage.failed;
 
@@ -47,8 +52,10 @@ class AddDeviceSession extends ChangeNotifier {
       final payload = Map<String, Object?>.of(invitation.toQrPayload());
       final link = DeviceJoinLink.create(origin, payload.remove('secret')! as String);
       final mailbox = _mailbox = GatewayMailbox(origin, link.mailbox);
-      await mailbox.open(vault: service.relayVaultId!, device: service.identity!.deviceId,
+      final vault = service.relayVaultId!;
+      await mailbox.open(vault: vault, device: service.identity!.deviceId,
           signer: service._local!.keys.signer, invitation: jsonEncode(payload));
+      _openedVault = vault;
       _check();
       _link = link;
       _expiresAt = invitation.expiresAt;
@@ -71,18 +78,28 @@ class AddDeviceSession extends ChangeNotifier {
       if (grant['hosted_invite'] is! String) throw StateError('同步服务器授权生成失败');
       await mailbox.write('grant', grant);
       _joinedDevice = guest.deviceId;
-      // 先把新成员发布到服务器，其他设备随后即可接受它的修改。
-      service._automatic?.request();
+      _receiptPending = true;
+      // 即使关闭自动同步，也尽力将新成员控制记录推送到网关，避免对端接收失败。
+      if (service.automaticEnabled) {
+        service._automatic?.request();
+      } else {
+        unawaited(service.syncRelay().then<void>((_) {}, onError: (Object _) {}));
+      }
       _set(AddDeviceStage.done);
       try {
         final done = await mailbox.waitFor('done',
             deadline: DateTime.now().toUtc().add(const Duration(minutes: 3)), cancelled: cancelled);
+        _receiptPending = false;
         if (done['ok'] != true && !_cancelled) {
-          _error = '新设备尚未连接同步服务器，请在新设备上点「重试连接」';
+          _receiptFailed = true;
+          _error = '新设备已完成配对，但登记同步服务器失败，请在新设备上点「重试连接」';
+        }
+        if (!_cancelled) notifyListeners();
+      } catch (_) {
+        if (!_cancelled) {
+          _receiptPending = false;
           notifyListeners();
         }
-      } catch (_) {
-        // 成员已保存；新设备是否登记成功以它自己的页面为准。
       }
       service._automatic?.request();
     } catch (error) {
@@ -102,7 +119,18 @@ class AddDeviceSession extends ChangeNotifier {
     if (_cancelled) return;
     final unfinished = active;
     _cancelled = true;
-    _mailbox?.close();
+    final mailbox = _mailbox;
+    final vault = _openedVault;
+    final local = _service._local;
+    if (unfinished && mailbox != null && vault != null && local != null) {
+      // 尽力通知网关立即释放临时配对信箱，避免重开 4 次撞上限。
+      unawaited(mailbox
+          .closeBox(vault: vault, device: local.keys.deviceId, signer: local.keys.signer)
+          .catchError((Object _) {})
+          .whenComplete(mailbox.close));
+    } else {
+      mailbox?.close();
+    }
     if (unfinished) _service.cancelPairing();
     if (identical(_service._joining, this)) _service._joining = null;
   }

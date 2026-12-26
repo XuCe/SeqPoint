@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'seq_tokens.dart';
 
-/// 浅色主题：暖纸白底，琥珀作重点。
+/// 浅色主题：暖象牙纸底，温润琥珀重点。
 ThemeData seqLightTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: SeqTokens.accent,
@@ -29,27 +29,38 @@ ThemeData seqDarkTheme() {
     outlineVariant: SeqTokens.darkLine,
   );
   return _base(
-      scheme, SeqTokens.darkBg, SeqTokens.darkInk, SeqTokens.darkInkMuted);
+    scheme,
+    SeqTokens.darkBg,
+    SeqTokens.darkInk,
+    SeqTokens.darkInkMuted,
+  );
 }
 
 ThemeData _base(ColorScheme scheme, Color bg, Color ink, Color muted) {
+  final isDark = scheme.brightness == Brightness.dark;
   final text = TextTheme(
     displaySmall: TextStyle(
       fontFamily: SeqFonts.serif.first,
       fontFamilyFallback: SeqFonts.serif,
-      fontWeight: FontWeight.w700,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.25,
       color: ink,
     ),
     headlineSmall: TextStyle(
       fontFamily: SeqFonts.serif.first,
       fontFamilyFallback: SeqFonts.serif,
-      fontWeight: FontWeight.w700,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.25,
       color: ink,
     ),
-    titleMedium: TextStyle(fontWeight: FontWeight.w500, color: ink),
-    bodyMedium: TextStyle(color: ink, height: 1.5),
-    bodySmall: TextStyle(color: muted, height: 1.4),
-    labelSmall: TextStyle(color: muted, letterSpacing: 0.6),
+    titleMedium: TextStyle(fontWeight: FontWeight.w600, color: ink),
+    bodyMedium: TextStyle(color: ink, height: 1.55),
+    bodySmall: TextStyle(color: muted, height: 1.45),
+    labelSmall: TextStyle(
+      color: muted,
+      fontWeight: FontWeight.w500,
+      letterSpacing: 0.5,
+    ),
   );
 
   return ThemeData(
@@ -64,7 +75,30 @@ ThemeData _base(ColorScheme scheme, Color bg, Color ink, Color muted) {
       backgroundColor: bg,
       foregroundColor: ink,
       elevation: 0,
+      scrolledUnderElevation: 0,
       centerTitle: false,
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: isDark ? SeqTokens.darkRaised : SeqTokens.ink,
+      contentTextStyle: TextStyle(
+        fontFamily: SeqFonts.sans.first,
+        fontFamilyFallback: SeqFonts.sans,
+        color: isDark ? SeqTokens.darkInk : SeqTokens.paper,
+        fontSize: 13.5,
+      ),
+      actionTextColor: isDark ? SeqTokens.darkAccent : SeqTokens.accent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: isDark ? SeqTokens.darkRaised : SeqTokens.raised,
+      elevation: 6,
+      shadowColor: const Color(0x26221E17),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(

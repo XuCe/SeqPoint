@@ -40,6 +40,12 @@ class SnapshotService {
     if (!snapshot.existsSync()) {
       throw FileSystemException('快照不存在', snapshot.path);
     }
+    for (final suffix in const ['-wal', '-shm', '-journal']) {
+      final sidecar = File('${snapshot.path}$suffix');
+      if (sidecar.existsSync() && sidecar.lengthSync() > 0) {
+        throw StateError('快照旁存在未合并的事务辅助文件（$suffix），请先安全关闭源数据库后再恢复');
+      }
+    }
     final probe = seqSqlite3.open(snapshot.path, mode: OpenMode.readOnly);
     final expected = SeqDatabase.inMemory();
     try {
@@ -110,6 +116,39 @@ class SnapshotService {
           [column['name'], column['coll'], column['desc']],
       ]),
   };
+
+  /// 在 [dir] 同步生成今日快照并轮转旧文件（供首启定时器使用，避免异步竞态）。
+  Snapshot createDailySync(Directory dir, {int keep = 7}) {
+    if (keep < 1) throw ArgumentError.value(keep, 'keep', '至少保留 1 份');
+    final now = _clock.now();
+    dir.createSync(recursive: true);
+    final file = File(p.join(dir.path, _nameFor(now)));
+    final staging = dir.createTempSync('.snapshot-');
+    final pending = File(p.join(staging.path, 'snapshot.db'));
+    try {
+      _db.raw.execute('VACUUM INTO ?', [pending.path]);
+      pending.renameSync(file.path);
+    } finally {
+      if (staging.existsSync()) staging.deleteSync(recursive: true);
+    }
+    final daily = <Snapshot>[];
+    for (final entity in dir.listSync()) {
+      if (entity is! File) continue;
+      final date = _dateFrom(p.basename(entity.path));
+      if (date != null && p.basename(entity.path) == _nameFor(date)) {
+        daily.add(Snapshot(
+          file: entity,
+          createdAt: date,
+          bytes: entity.lengthSync(),
+        ));
+      }
+    }
+    daily.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    for (final old in daily.skip(keep)) {
+      if (old.file.existsSync()) old.file.deleteSync();
+    }
+    return Snapshot(file: file, createdAt: now, bytes: file.lengthSync());
+  }
 
   /// 在 [dir] 生成今日快照并轮转旧文件。
   ///

@@ -28,12 +28,16 @@ export 'src/repo/reminder_repository.dart';
 export 'src/repo/tag_repository.dart';
 
 // 业务服务
+export 'src/service/analytics_service.dart';
 export 'src/service/note_service.dart';
 export 'src/service/attachment_service.dart';
 export 'src/service/meeting_transcript_service.dart';
 
 // AI 整理
+export 'src/ai/ai_json_repair.dart';
+export 'src/ai/ai_presets.dart';
 export 'src/ai/ai_provider.dart';
+export 'src/ai/anthropic_provider.dart';
 export 'src/ai/openai_compatible_provider.dart';
 export 'src/ai/organize_applier.dart';
 export 'src/ai/organize_proposal.dart';
@@ -42,14 +46,18 @@ export 'src/ai/rules/syntax_parser.dart';
 export 'src/ai/rules/time_parser.dart';
 
 // 提醒
+export 'src/reminder/recurrence_calculator.dart';
 export 'src/reminder/reminder_engine.dart';
 export 'src/reminder/reminder_policy.dart';
+export 'src/reminder/schedule_conflict.dart';
 
 // 搜索、备份、导出
+export 'src/backup/snapshot_merge_service.dart';
 export 'src/backup/snapshot_service.dart';
 export 'src/backup/restore_session.dart';
 export 'src/export/exporters.dart';
 export 'src/search/search_service.dart';
+export 'src/search/smart_query.dart';
 
 // 同步
 export 'src/sync/field_merge.dart';

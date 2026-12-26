@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../app/app_scope.dart';
+import '../desktop/panel/analytics_view.dart';
 import '../desktop/panel/closed_view.dart';
 import '../settings/ai_settings_page.dart';
 import '../settings/backup_settings_page.dart';
+import '../settings/reminder_policy_store.dart';
 import '../settings/reminder_settings_page.dart';
 import '../settings/sync_settings_page.dart';
 import '../settings/update_settings_page.dart';
@@ -20,12 +22,41 @@ class MePage extends StatefulWidget {
 }
 
 class _MePageState extends State<MePage> {
+  String _quietLabel = '勿扰 22:00–08:00';
+
+  @override
+  void initState() {
+    super.initState();
+    ReminderPolicyStore.open().then((store) {
+      if (!mounted) return;
+      final policy = store.read();
+      String two(int v) => v.toString().padLeft(2, '0');
+      setState(() {
+        _quietLabel =
+            '勿扰 ${two(policy.quietStart.hour)}:${two(policy.quietStart.minute)}–'
+            '${two(policy.quietEnd.hour)}:${two(policy.quietEnd.minute)}';
+      });
+    }).catchError((Object _) {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = AppScope.of(context);
     final archivedCount = scope.notes.closed().length;
     final trashedCount = scope.notes.trashed().length;
     final peers = scope.sync?.verifiedPeers.length ?? 0;
+    final gatewayConnected = scope.sync?.hasRelayEndpoint == true;
+    final syncReady = peers > 0 || gatewayConnected;
+    final syncTitle = peers > 0
+        ? '已和 $peers 台设备配对'
+        : gatewayConnected
+            ? '已连接同步网关'
+            : '仅本机';
+    final syncSubtitle = peers > 0
+        ? '修改经同步服务器自动交换，设备不必同时在线。'
+        : gatewayConnected
+            ? '已连接网关，添加其他设备后自动互相同步。'
+            : '数据只在这台设备上。连接同步服务器后，其他设备扫码即可加入。';
 
     return SafeArea(
       child: ListView(
@@ -40,15 +71,13 @@ class _MePageState extends State<MePage> {
                 Row(children: [
                   Container(width: 9, height: 9, decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: peers > 0 ? SeqTokens.syncDot : SeqTokens.inkFaint)),
+                      color: syncReady ? SeqTokens.syncDot : SeqTokens.inkFaint)),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(peers > 0 ? '已和 $peers 台设备配对' : '仅本机',
+                  Expanded(child: Text(syncTitle,
                       style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600))),
                 ]),
                 const SizedBox(height: 6),
-                Text(peers > 0
-                    ? '修改经同步服务器自动交换，设备不必同时在线。'
-                    : '数据只在这台设备上。连接同步服务器后，其他设备扫码即可加入。',
+                Text(syncSubtitle,
                     style: const TextStyle(fontSize: 13, height: 1.55, color: SeqTokens.inkMuted)),
                 const SizedBox(height: 12),
                 SizedBox(
@@ -59,7 +88,7 @@ class _MePageState extends State<MePage> {
                       backgroundColor: SeqTokens.chip,
                       foregroundColor: SeqTokens.ink,
                     ),
-                    child: Text(peers > 0 ? '管理设备' : '添加设备'),
+                    child: Text(syncReady ? '管理设备与网关' : '连接网关或添加设备'),
                   ),
                 ),
               ]),
@@ -83,6 +112,18 @@ class _MePageState extends State<MePage> {
               detail: '${scope.tags.all().length} 个',
               onTap: () => _push(context, const TagsPage()),
             ),
+            _Row(
+              icon: Icons.insights_outlined,
+              label: '效率复盘与周报',
+              detail: '趋势统计、CSV 导出与阶段总结',
+              onTap: () => _push(
+                context,
+                Scaffold(
+                  appBar: AppBar(title: const Text('效率复盘与周报')),
+                  body: const AnalyticsView(showHeader: false),
+                ),
+              ),
+            ),
           ]),
           const _GroupLabel('设置'),
           _Group(children: [
@@ -94,13 +135,17 @@ class _MePageState extends State<MePage> {
             _Row(
               icon: Icons.notifications_none,
               label: '提醒',
-              detail: '勿扰 22:00–08:00',
+              detail: _quietLabel,
               onTap: () => _push(context, const ReminderSettingsPage()),
             ),
             _Row(
               icon: Icons.devices_outlined,
               label: '设备与同步',
-              detail: peers > 0 ? '$peers 台设备' : '仅本机',
+              detail: peers > 0
+                  ? '$peers 台设备'
+                  : gatewayConnected
+                      ? '已连接网关'
+                      : '仅本机',
               onTap: () => _push(context, const SyncSettingsPage()),
             ),
             _Row(

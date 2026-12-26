@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:seqpoint_platform/seqpoint_platform.dart';
 import 'package:window_manager/window_manager.dart';
@@ -8,6 +10,7 @@ class NoteWindowGeometry with WindowListener {
   final WindowService windows;
   final String? noteId;
   bool draftResized = false;
+  Timer? _debounce;
   Future<void> _pending = Future.value();
 
   @override
@@ -19,7 +22,22 @@ class NoteWindowGeometry with WindowListener {
   @override
   void onWindowMoved() {
     final id = noteId;
-    if (id != null) _pending = saveCurrentFrame(id);
+    if (id == null) return;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 200), () {
+      _debounce = null;
+      _pending = saveCurrentFrame(id);
+    });
+  }
+
+  Future<void> flush() async {
+    final id = noteId;
+    if (_debounce != null) {
+      _debounce!.cancel();
+      _debounce = null;
+      if (id != null) _pending = saveCurrentFrame(id);
+    }
+    await _pending;
   }
 
   Future<void> saveCurrentFrame(String id) async {
@@ -35,7 +53,7 @@ class NoteWindowGeometry with WindowListener {
   }
 
   Future<void> close() async {
-    await _pending;
+    await flush();
     await windowManager.close();
   }
 }

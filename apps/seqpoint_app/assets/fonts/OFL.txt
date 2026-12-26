@@ -1,0 +1,11 @@
+Bundled Open-Source Fonts — SIL Open Font License 1.1
+
+This directory bundles the following open-source font families under the
+SIL Open Font License, Version 1.1 (https://openfontlicense.org/):
+
+- Fraunces (SemiBold 600, Bold 700) — Copyright (c) 2019, Undercase Type
+- Noto Serif SC (SemiBold 600, Bold 700) — Copyright (c) 2017-2023, Adobe / Google Noto CJK
+- Plus Jakarta Sans (Regular 400, Medium 500, SemiBold 600, Bold 700) — Copyright (c) 2020, Tokotype
+- JetBrains Mono (Regular 400, Medium 500, SemiBold 600) — Copyright (c) 2020, JetBrains s.r.o.
+
+Full license text is available at https://openfontlicense.org/OFL.txt.

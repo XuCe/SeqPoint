@@ -28,7 +28,7 @@ extension _AppSyncAutomatic on AppSyncService {
       return '${row['hlc_millis']}:${row['hlc_counter']}:${row['media_enabled']}';
     },canRun:()=>!_closed && !_busy && !_userPaused && !_suspended && _automaticEnabled && canSync && _automaticEndpoint.isNotEmpty,
       work:_automaticRound);
-    _automatic!.idleInterval=const Duration(seconds:30);
+    _automatic!.idleInterval=const Duration(seconds:8);
     if(!_userPaused && !_suspended) _automatic!.start();
     _notifyAutomatic();
   }

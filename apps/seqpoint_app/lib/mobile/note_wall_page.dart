@@ -105,7 +105,7 @@ class _NoteWallPageState extends State<NoteWallPage> {
           ),
           Expanded(child: _view == 0 ? _buildWall() : ItemsView(
             showHeader: false,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 104),
             onChanged: _reload,
           )),
         ],

@@ -77,6 +77,9 @@ class RestoreSession {
     SnapshotService.validate(_rollbackFile);
     await _removeSidecars(target.path);
     await _rollbackFile.rename(target.path);
+    if (await candidate.exists()) {
+      try { await candidate.delete(); } catch (_) {}
+    }
     await marker.delete();
   }
 

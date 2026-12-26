@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -119,7 +120,9 @@ class _FullUpdateSectionState extends State<FullUpdateSection> {
       if (mounted) {
         setState(() {
           _installFailed = true;
-          _message = '无法启动安装，请先保存并关闭便签后重试';
+          _message = Platform.isAndroid
+              ? '无法启动安装，请检查网络及安装未知应用权限后重试'
+              : '无法启动安装，请先保存并关闭便签后重试';
         });
       }
     }

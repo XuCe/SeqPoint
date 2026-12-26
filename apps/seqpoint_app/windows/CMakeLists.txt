@@ -72,6 +72,38 @@ list(APPEND sticky_sources "${CMAKE_CURRENT_BINARY_DIR}/sticky_flutter_window.cc
 set_property(TARGET desktop_multi_window_plugin PROPERTY SOURCES "${sticky_sources}")
 target_include_directories(desktop_multi_window_plugin PRIVATE "${sticky_plugin_dir}")
 
+# Forward keyboard/IME focus to FLUTTERVIEW on focus, activate (not deactivate),
+# and show so Chinese IME attaches reliably in sticky sub-windows.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sticky_plugin_dir}/win32_window.cpp")
+file(READ "${sticky_plugin_dir}/win32_window.cpp" sticky_win32_orig)
+set(sticky_win32_old "    case WM_ACTIVATE:\n      if (child_content_ != nullptr) {\n        SetFocus(child_content_);\n      }\n      return 0;")
+set(sticky_win32_new "    case WM_SETFOCUS:\n      if (child_content_ != nullptr) {\n        SetFocus(child_content_);\n      }\n      return 0;\n\n    case WM_ACTIVATE:\n      if (LOWORD(wparam) != WA_INACTIVE && child_content_ != nullptr) {\n        SetFocus(child_content_);\n      }\n      return 0;\n\n    case WM_SHOWWINDOW:\n      if (wparam == TRUE && child_content_ != nullptr &&\n          ::GetForegroundWindow() == hwnd) {\n        SetFocus(child_content_);\n      }\n      break;")
+string(REPLACE "${sticky_win32_old}" "${sticky_win32_new}" sticky_win32_source "${sticky_win32_orig}")
+if(sticky_win32_source STREQUAL sticky_win32_orig)
+  message(FATAL_ERROR "Failed to patch desktop_multi_window win32_window.cpp focus forwarding")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sticky_win32_window.cpp" "${sticky_win32_source}")
+get_target_property(sticky_sources desktop_multi_window_plugin SOURCES)
+list(REMOVE_ITEM sticky_sources "win32_window.cpp")
+list(APPEND sticky_sources "${CMAKE_CURRENT_BINARY_DIR}/sticky_win32_window.cpp")
+set_property(TARGET desktop_multi_window_plugin PROPERTY SOURCES "${sticky_sources}")
+
+# Fix inverted IsWindows11OrGreater() check in window_manager 0.5.2 that leaves
+# a 1px white line on top of hidden-titlebar sticky windows on Windows 11.
+get_target_property(wm_plugin_dir window_manager_plugin SOURCE_DIR)
+get_target_property(wm_sources window_manager_plugin SOURCES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wm_plugin_dir}/window_manager_plugin.cpp")
+file(READ "${wm_plugin_dir}/window_manager_plugin.cpp" wm_orig)
+string(REPLACE "return dwBuild < 22000;" "return dwBuild >= 22000;" wm_source "${wm_orig}")
+if(wm_source STREQUAL wm_orig)
+  message(FATAL_ERROR "Failed to patch window_manager IsWindows11OrGreater()")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/patched_window_manager_plugin.cpp" "${wm_source}")
+list(REMOVE_ITEM wm_sources "window_manager_plugin.cpp")
+list(APPEND wm_sources "${CMAKE_CURRENT_BINARY_DIR}/patched_window_manager_plugin.cpp")
+set_property(TARGET window_manager_plugin PROPERTY SOURCES "${wm_sources}")
+target_include_directories(window_manager_plugin PRIVATE "${wm_plugin_dir}")
+
 # native_adaptive_toolbox 0.1.0 lacks Flutter's Windows C registration ABI.
 # Use the app's per-engine Win32 implementation of its selection-menu channel.
 set_target_properties(native_adaptive_toolbox_plugin PROPERTIES SOURCES

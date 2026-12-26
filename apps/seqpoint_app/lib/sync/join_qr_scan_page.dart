@@ -55,7 +55,7 @@ class _JoinQrScanPageState extends State<JoinQrScanPage> {
           ),
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text(_error ?? '把已连接设备上显示的二维码放入画面'),
+            child: Text(_error ?? '把服务器开通邀请或「添加设备」显示的二维码放入画面'),
           ),
         ],
       ),

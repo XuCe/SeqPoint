@@ -207,11 +207,24 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
 
-    case WM_ACTIVATE:
+    case WM_SETFOCUS:
       if (child_content_ != nullptr) {
         SetFocus(child_content_);
       }
       return 0;
+
+    case WM_ACTIVATE:
+      if (LOWORD(wparam) != WA_INACTIVE && child_content_ != nullptr) {
+        SetFocus(child_content_);
+      }
+      return 0;
+
+    case WM_SHOWWINDOW:
+      if (wparam == TRUE && child_content_ != nullptr &&
+          ::GetForegroundWindow() == hwnd) {
+        SetFocus(child_content_);
+      }
+      break;
 
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);

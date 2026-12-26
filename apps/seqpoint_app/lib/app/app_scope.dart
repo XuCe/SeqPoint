@@ -24,6 +24,7 @@ class AppScope extends InheritedWidget {
     this.restoring = false,
     this.onQuittingChanged,
     this.restoreSnapshot,
+    this.mergeSnapshot,
     this.sync,
     this.beforeQuit,
     this.syncRevision = 0,
@@ -42,6 +43,7 @@ class AppScope extends InheritedWidget {
   final bool restoring;
   final ValueChanged<bool>? onQuittingChanged;
   final Future<void> Function(File)? restoreSnapshot;
+  final Future<SnapshotMergeResult> Function(File)? mergeSnapshot;
   final AppSyncService? sync;
   final Future<void> Function()? beforeQuit;
   final int syncRevision;

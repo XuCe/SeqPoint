@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:launch_at_startup/launch_at_startup.dart';
@@ -32,6 +33,7 @@ class DesktopTrayService with TrayListener implements TrayService {
           : 'assets/tray/tray_icon.png',
       isTemplate: false,
     );
+    await trayManager.setToolTip('序点');
     await _refreshMenu();
   }
 
@@ -55,10 +57,18 @@ class DesktopTrayService with TrayListener implements TrayService {
   }
 
   @override
-  void onTrayIconMouseDown() => trayManager.popUpContextMenu();
+  void onTrayIconMouseDown() {
+    if (Platform.isWindows) {
+      _onOpenPanel?.call();
+      return;
+    }
+    unawaited(trayManager.popUpContextMenu());
+  }
 
   @override
-  void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
+  void onTrayIconRightMouseDown() {
+    unawaited(trayManager.popUpContextMenu(bringAppToFront: true));
+  }
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) {

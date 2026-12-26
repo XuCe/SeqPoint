@@ -4,6 +4,7 @@ import '../db/database.dart';
 import '../model/enums.dart';
 import '../model/note.dart';
 import '../search/search_service.dart';
+import '../sync/attachment_sync_policy.dart';
 import '../sync/sync_outbox.dart';
 import '../util/clock.dart';
 import '../util/ids.dart';
@@ -162,6 +163,13 @@ class NoteRepository {
           read: () => _syncRow(id), write: () {
       final children = _db.raw.select('SELECT id FROM items WHERE note_id = ?', [id]);
       final items = ItemRepository(_db, clock: _clock);
+      final attachmentPolicy = AttachmentSyncPolicy(_db);
+      // 外键级联删除附件前先捕获同步墓碑，确保已配对设备同步移除引用。
+      final noteAttachments = _db.raw.select('SELECT id FROM attachments WHERE note_id = ?', [id]);
+      for (final att in noteAttachments) {
+        final attId = att['id'] as String;
+        attachmentPolicy.capture(attId, () => _db.raw.execute('DELETE FROM attachments WHERE id = ?', [attId]));
+      }
       for (final child in children) {
         items.purge(child['id'] as String);
       }
@@ -171,5 +179,36 @@ class NoteRepository {
       });
     }
     return ids.length;
+  });
+
+  /// 按指定 ID 集合精确物理删除已软删便签（用于回收站单条彻底删除或清空确认快照）。
+  int purgeByIds(List<String> ids) => _db.transaction(() {
+    var count = 0;
+    final items = ItemRepository(_db, clock: _clock);
+    final attachmentPolicy = AttachmentSyncPolicy(_db);
+    for (final id in ids) {
+      final rows = _db.raw.select(
+        'SELECT deleted_at FROM notes WHERE id = ?',
+        [id],
+      );
+      if (rows.isEmpty || rows.single['deleted_at'] == null) continue;
+      SyncOutbox(_db, clock: _clock).capture('note', id,
+          read: () => _syncRow(id), write: () {
+        final children = _db.raw.select('SELECT id FROM items WHERE note_id = ?', [id]);
+        final noteAttachments = _db.raw.select('SELECT id FROM attachments WHERE note_id = ?', [id]);
+        for (final att in noteAttachments) {
+          final attId = att['id'] as String;
+          attachmentPolicy.capture(attId, () => _db.raw.execute('DELETE FROM attachments WHERE id = ?', [attId]));
+        }
+        for (final child in children) {
+          items.purge(child['id'] as String);
+        }
+        _db.raw.execute("DELETE FROM search_index WHERE object_type = 'note' "
+            'AND object_id = ?', [id]);
+        _db.raw.execute('DELETE FROM notes WHERE id = ?', [id]);
+      });
+      count++;
+    }
+    return count;
   });
 }

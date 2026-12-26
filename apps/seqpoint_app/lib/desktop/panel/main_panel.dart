@@ -16,8 +16,11 @@ import '../../updates/full_update_installer.dart';
 import '../../settings/settings_view.dart';
 import '../../shared/item_editor_page.dart';
 import '../../shared/open_note.dart';
+import '../../sync/app_sync_service.dart';
 import '../../theme/seq_tokens.dart';
 import '../sticky/note_editor.dart';
+import 'analytics_view.dart';
+import 'calendar_view.dart';
 import 'closed_view.dart';
 import 'command_palette.dart';
 import 'items_view.dart';
@@ -44,6 +47,8 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
   PanelSection _section = PanelSection.today;
   int _revision = 0;
   String? _tagId;
+  String? _itemsQuery;
+  int _itemsQueryToken = 0;
   String? _panelNoteId;
   StreamSubscription<HotkeyAction>? _hotkeySubscription;
   bool _opening = false;
@@ -103,6 +108,14 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
     }
   }
 
+  Future<void> _closeStickiesForExit(WindowService? windows) async {
+    if (windows == null) return;
+    windows.pauseStickyOpening(true);
+    try {
+      await windows.closeAllStickies().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+  }
+
   @override
   Future<AppExitResponse> didRequestAppExit() => _exitRequest ??=
       _prepareNativeExit().whenComplete(() => _exitRequest = null);
@@ -111,19 +124,29 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
     if (_readyToTerminate) return AppExitResponse.exit;
     if (!mounted || _quitting || _restoring) return AppExitResponse.cancel;
     final scope = AppScope.of(context);
+    _quitting = true;
+    scope.onQuittingChanged?.call(true);
+    final hadTray = await _hideForQuit();
     try {
-      await _prepareFullUpdate();
-      _quitting = true;
-      scope.onQuittingChanged?.call(true);
+      await _closeStickiesForExit(scope.windows);
       await _drainBeforeExit(scope);
+      await _hotkeyRegistration;
+      await _hotkeySubscription?.cancel();
+      await _releaseHotkeys();
       _readyToTerminate = true;
       return AppExitResponse.exit;
     } catch (_) {
       _quitting = false;
       scope.onQuittingChanged?.call(false);
+      if (hadTray && mounted) {
+        _trayInitialization = _initTray();
+        try {
+          await windowManager.show();
+        } catch (_) {}
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('暂时无法安全退出，请保存并关闭便签或稍后重试')));
+          content: Text('暂时无法安全退出，请稍后重试')));
       }
       return AppExitResponse.cancel;
     }
@@ -195,6 +218,7 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
       return false;
     }
     try {
+      await _closeStickiesForExit(scope.windows);
       await _hotkeyRegistration;
       await _hotkeySubscription?.cancel();
       await _releaseHotkeys();
@@ -358,6 +382,7 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
     // 编辑期间保留列表状态，让保存后的回调继续刷新列表。
     if (!mounted || _restoring || ModalRoute.of(context)?.isCurrent != true) return;
     setState(() => _revision++);
+    AppScope.of(context).sync?.requestSync();
   }
 
   Future<void> _search() async {
@@ -373,6 +398,11 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
         const PaletteCommand('today', '去今日', Icons.wb_sunny_outlined),
         const PaletteCommand('notes', '去便签', Icons.sticky_note_2_outlined),
         const PaletteCommand('items', '去事项', Icons.checklist_rounded),
+        const PaletteCommand('overdue', '查看逾期事项', Icons.warning_amber_rounded, hint: '筛选逾期'),
+        const PaletteCommand('suspended', '查看挂起事项', Icons.pause_circle_outline, hint: '筛选已挂起'),
+        const PaletteCommand('sync', '立即同步', Icons.sync_rounded, hint: '云端网关同步'),
+        const PaletteCommand('calendar', '去日历', Icons.calendar_month_outlined),
+        const PaletteCommand('analytics', '去复盘', Icons.insights_outlined),
         const PaletteCommand('closed', '去已关闭', Icons.inventory_2_outlined),
         const PaletteCommand('settings', '打开设置', Icons.settings_outlined),
       ]);
@@ -381,12 +411,46 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
     }
     if (choice == null || !mounted || _restoring) return;
     switch (choice) {
+      case PaletteFilterCommand(:final query):
+        setState(() {
+          _section = PanelSection.items;
+          _tagId = null;
+          _itemsQuery = query;
+          _itemsQueryToken++;
+          _revision++;
+        });
       case PaletteCommand(id: 'new'):
         await _create();
+      case PaletteCommand(id: 'overdue'):
+        setState(() {
+          _section = PanelSection.items;
+          _tagId = null;
+          _itemsQuery = '逾期';
+          _itemsQueryToken++;
+          _revision++;
+        });
+      case PaletteCommand(id: 'suspended'):
+        setState(() {
+          _section = PanelSection.items;
+          _tagId = null;
+          _itemsQuery = '已挂起';
+          _itemsQueryToken++;
+          _revision++;
+        });
+      case PaletteCommand(id: 'sync'):
+        final sync = AppScope.of(context).sync;
+        if (sync != null) {
+          sync.requestSync();
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(const SnackBar(content: Text('已触发同步')));
+        }
       case PaletteCommand(:final id):
         _select(switch (id) {
           'notes' => PanelSection.notes,
           'items' => PanelSection.items,
+          'calendar' => PanelSection.calendar,
+          'analytics' => PanelSection.analytics,
           'closed' => PanelSection.closed,
           'settings' => PanelSection.settings,
           _ => PanelSection.today,
@@ -427,7 +491,10 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
 
   void _select(PanelSection section) => setState(() {
         _section = section;
-        if (section != PanelSection.items) _tagId = null;
+        if (section != PanelSection.items) {
+          _tagId = null;
+          _itemsQuery = null;
+        }
       });
 
   /// 没有独立便签窗的桌面（如 Linux）在主面板右侧打开便签。
@@ -452,7 +519,9 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
           ...scope.tags.all(kind: TagKind.type)])
         (tag, scope.tags.usageCount(tag.id)),
     ].where((entry) => entry.$2 > 0 || entry.$1.kind == TagKind.project).take(12).toList();
-    final peers = scope.sync?.verifiedPeers.length ?? 0;
+    final sync = scope.sync;
+    final canQuit = widget.tray != null || scope.windows != null;
+    final onQuit = canQuit ? () => unawaited(_quit()) : null;
     final panelNoteId = _panelNoteId;
     final panelNote = panelNoteId == null ? null : scope.notes.byId(panelNoteId);
     final showPanel = panelNote != null && !panelNote.isDeleted && !panelNote.isClosed;
@@ -465,30 +534,42 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
             onChanged: _panelChanged,
           )
         : null;
+    Widget buildNav(String label, bool synced) => SideNav(
+      current: _section,
+      todayCount: todayCount,
+      noteCount: scope.notes.active().length,
+      onSearch: _search,
+      onCreate: _create,
+      createHint: widget.hotkeys == null ? null
+          : defaultTargetPlatform == TargetPlatform.macOS ? '⌥⇧N' : 'Alt+Shift+N',
+      tags: tags,
+      selectedTagId: _tagId,
+      onTag: (tag) => setState(() {
+        _section = PanelSection.items;
+        _itemsQuery = null;
+        _tagId = _tagId == tag.id ? null : tag.id;
+      }),
+      syncLabel: label,
+      synced: synced,
+      onSelect: _select,
+      onQuit: onQuit,
+    );
     final body = LayoutBuilder(builder: (context, constraints) {
       // 窗口较窄时便签面板浮在内容上，避免把内容区挤到放不下卡片。
-      final panelWidth = constraints.maxWidth < 980 ? 360.0 : 420.0;
-      final docked = constraints.maxWidth - 233 - panelWidth >= 560;
+      final panelWidth = constraints.maxWidth < 980 ? 360.0 : 410.0;
+      final docked = constraints.maxWidth - 237 - panelWidth >= 560;
       return Row(
         children: [
-          SideNav(
-            current: _section,
-            todayCount: todayCount,
-            noteCount: scope.notes.active().length,
-            onSearch: _search,
-            onCreate: _create,
-            createHint: widget.hotkeys == null ? null
-                : defaultTargetPlatform == TargetPlatform.macOS ? '⌥⇧N' : 'Alt+Shift+N',
-            tags: tags,
-            selectedTagId: _tagId,
-            onTag: (tag) => setState(() {
-              _section = PanelSection.items;
-              _tagId = _tagId == tag.id ? null : tag.id;
-            }),
-            syncLabel: peers == 0 ? '仅本机' : '已和 $peers 台设备配对',
-            synced: peers > 0,
-            onSelect: _select,
-          ),
+          if (sync == null)
+            buildNav('仅本机', false)
+          else
+            ListenableBuilder(
+              listenable: sync,
+              builder: (_, _) {
+                final (label, synced) = _syncStatus(sync);
+                return buildNav(label, synced);
+              },
+            ),
           const VerticalDivider(width: 1, color: SeqTokens.line),
           Expanded(
             child: panel == null || docked
@@ -530,18 +611,51 @@ class _MainPanelState extends State<MainPanel> with WindowListener, WidgetsBindi
     );
   }
 
-  Widget _content() => switch (_section) {
-    PanelSection.today => TodayView(revision: _revision, onChanged: () => setState(() {})),
-    PanelSection.notes => NoteWallView(revision: _revision, onChanged: () => setState(() {})),
-    PanelSection.items => ItemsView(
-        key: ValueKey('items-$_tagId'),
-        tagId: _tagId,
-        revision: _revision,
-        onClearTag: () => setState(() => _tagId = null),
-        onChanged: () => setState(() {})),
-    PanelSection.closed => ClosedView(revision: _revision, onChanged: () => setState(() {})),
-    PanelSection.settings => SettingsView(bindings: _bindings),
-  };
+  static (String, bool) _syncStatus(AppSyncService sync) {
+    if (!sync.hasVault) return ('仅本机', false);
+    final peers = sync.verifiedPeers.length;
+    if (peers == 0 && !sync.hasRelayEndpoint) return ('仅本机', false);
+    if (sync.error != null || sync.requiresNewIdentity || sync.hasMembershipConflict) {
+      return ('同步异常 · 点击处理', false);
+    }
+    if (!sync.automaticEnabled || sync.userPaused) {
+      return ('自动同步已关闭', false);
+    }
+    if (!sync.hasRelayEndpoint) return ('尚未连接同步服务器', false);
+    if (sync.busy) return ('正在同步…', true);
+    return (peers == 0 ? '已连接同步服务器' : '已自动同步 · ${peers + 1} 台设备', true);
+  }
+
+  Widget _content() {
+    final scope = AppScope.of(context);
+    final onQuit = widget.tray != null || scope.windows != null ? () => unawaited(_quit()) : null;
+    final syncRevision = _revision + scope.syncRevision;
+    final panelNoteId = _panelNoteId;
+    final panelNote = panelNoteId == null ? null : scope.notes.byId(panelNoteId);
+    final showPanel = panelNote != null && !panelNote.isDeleted && !panelNote.isClosed;
+    return switch (_section) {
+      PanelSection.today => TodayView(revision: syncRevision, onChanged: () => setState(() {})),
+      PanelSection.notes => NoteWallView(
+          revision: syncRevision,
+          selectedNoteId: showPanel ? panelNoteId : null,
+          onChanged: () => setState(() {}),
+        ),
+      PanelSection.items => ItemsView(
+          tagId: _tagId,
+          initialQuery: _itemsQuery,
+          queryToken: _itemsQueryToken,
+          revision: syncRevision,
+          onClearTag: () => setState(() => _tagId = null),
+          onChanged: () => setState(() {})),
+      PanelSection.calendar => CalendarView(
+          revision: syncRevision,
+          onChanged: () => setState(() {}),
+        ),
+      PanelSection.analytics => AnalyticsView(revision: syncRevision),
+      PanelSection.closed => ClosedView(revision: syncRevision, onChanged: () => setState(() {})),
+      PanelSection.settings => SettingsView(bindings: _bindings, onQuit: onQuit),
+    };
+  }
 }
 
-enum PanelSection { today, notes, items, closed, settings }
+enum PanelSection { today, notes, items, calendar, analytics, closed, settings }

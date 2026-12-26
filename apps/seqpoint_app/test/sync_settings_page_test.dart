@@ -77,7 +77,7 @@ class _Sync extends AppSyncService {
   @override
   GatewayDeviceInfo? gatewayDevice(String deviceId) => network[deviceId];
   @override
-  Future<void> refreshGatewayDevices() async => refreshes++;
+  Future<void> refreshGatewayDevices({bool force = false}) async => refreshes++;
   @override
   Future<void> renameDevice(String name) async {
     renames.add(name);

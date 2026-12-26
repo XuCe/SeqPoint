@@ -11,6 +11,7 @@ import 'package:seqpoint_app/app/bootstrap.dart';
 import 'package:seqpoint_app/desktop/panel/main_panel.dart';
 import 'package:seqpoint_app/mobile/mobile_shell.dart';
 import 'package:seqpoint_app/theme/seq_theme.dart';
+import 'package:seqpoint_core/seqpoint_core.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// 界面截图：用演示数据渲染主要页面，写入 SEQ_SHOTS 指定的目录。
@@ -25,18 +26,23 @@ void main() {
     final now = DateTime.now();
     DateTime at(int dayOffset, int h, int m) =>
         DateTime(now.year, now.month, now.day + dayOffset, h, m);
-    void due(String noteId, int line, DateTime when, {bool done = false}) {
+    void due(String noteId, int line, DateTime when,
+        {bool done = false, Priority priority = Priority.p4}) {
       final item = boot.noteService.lineToItem(noteId, line);
-      boot.items.update(item.copyWith(dueAt: when));
+      boot.items.update(item.copyWith(dueAt: when, priority: priority));
       if (done) boot.noteService.toggleItem(item.id);
     }
 
     final migrate = boot.noteService.capture(
         '确认迁移窗口\n通知业务方停机时间\n备份生产库\n切换 DNS', title: '服务器迁移', color: 'blue');
-    due(migrate.id, 0, at(0, 9, 30), done: true);
-    due(migrate.id, 1, at(0, now.hour + 1, 0));
-    due(migrate.id, 2, at(0, now.hour + 3, 30));
+    due(migrate.id, 0, at(0, 9, 30), done: true, priority: Priority.p1);
+    due(migrate.id, 1, at(0, (now.hour + 1).clamp(0, 23), 0), priority: Priority.p1);
+    due(migrate.id, 2, at(0, (now.hour + 2).clamp(0, 23), 0), priority: Priority.p1);
     due(migrate.id, 3, at(1, 10, 0));
+    final projTag = boot.tags.upsert(name: '迁移', kind: TagKind.project);
+    for (final it in boot.items.byNote(migrate.id)) {
+      boot.items.addTag(it.id, projTag.id);
+    }
     final weekly = boot.noteService.capture('回复张三报价\n周五前发周报\n订下周会议室', title: '会后待办');
     due(weekly.id, 0, at(-1, 17, 0));
     due(weekly.id, 1, at(3, 18, 0));
@@ -90,14 +96,19 @@ void main() {
 
   setUpAll(() async {
     await windowManager.ensureInitialized();
-    await windowManager.setSize(const Size(1440, 900));
+    await windowManager.setSize(const Size(1480, 960));
   });
 
   testWidgets('桌面主窗口截图', (tester) async {
     final boot = await seeded();
     addTearDown(boot.dispose);
     final key = GlobalKey();
-    await tester.pumpWidget(frame(boot, const Size(1440, 900), const MainPanel(), key));
+    final viewSize = tester.view.physicalSize / tester.view.devicePixelRatio;
+    final desktopSize = Size(
+      viewSize.width >= 1440 ? 1440 : viewSize.width,
+      viewSize.height >= 900 ? 900 : viewSize.height,
+    );
+    await tester.pumpWidget(frame(boot, desktopSize, const MainPanel(), key));
     await shot(tester, key, 'desktop-today');
     await tester.enterText(find.byKey(const ValueKey('quick-composer')),
         '明天上午 10 点 和设计评审新首页 !P1\n记得带上次的反馈记录');
@@ -110,6 +121,10 @@ void main() {
     await tester.tap(find.byTooltip('关闭'));
     await tester.tap(find.text('事项').first);
     await shot(tester, key, 'desktop-items');
+    await tester.tap(find.text('日历').first);
+    await shot(tester, key, 'desktop-calendar');
+    await tester.tap(find.text('复盘').first);
+    await shot(tester, key, 'desktop-analytics');
     await tester.tap(find.text('已关闭').first);
     await shot(tester, key, 'desktop-closed');
     await tester.tap(find.text('设置').first);

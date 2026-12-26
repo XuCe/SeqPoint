@@ -81,6 +81,13 @@ func TestGatewayPairMailbox(t *testing.T) {
 	if code, _ := call("PUT", "/v1/pair/"+session+"/grant", `not json`); code != 400 {
 		t.Fatal("accepted invalid json", code)
 	}
+	// 验证状态探活与顺序校验：未写 host/guest 前不得写 grant。
+	if code, body := call("GET", "/v1/pair/"+session+"/status", ""); code != 200 || !strings.Contains(body, `"active":true`) {
+		t.Fatal("status active", code, body)
+	}
+	if code, _ := call("PUT", "/v1/pair/"+session+"/grant", `{"g":1}`); code != 409 {
+		t.Fatal("out-of-order grant accepted", code)
+	}
 	code, body := call("GET", "/v1/pair/"+session, "")
 	var slots map[string]json.RawMessage
 	if code != 200 || json.Unmarshal([]byte(body), &slots) != nil ||
@@ -94,6 +101,18 @@ func TestGatewayPairMailbox(t *testing.T) {
 	}
 	if code := open(member, strings.Repeat("z", 43), invitation); code != 429 {
 		t.Fatal("per-vault limit", code)
+	}
+	// 签名释放一个信箱后应立即可重开。
+	closeSig := base64.StdEncoding.EncodeToString(ed25519.Sign(member, []byte(strings.Join(
+		[]string{"seqpoint-gateway-pair-close-v1", origin, vault, id, pub, session}, "\n"))))
+	closeBody, _ := json.Marshal(pairClose{Vault: vault, Device: id, PublicKey: pub, Session: session, Signature: closeSig})
+	cw := httptest.NewRecorder()
+	g.ServeHTTP(cw, httptest.NewRequest("DELETE", "/v1/pair/"+session, bytes.NewReader(closeBody)))
+	if cw.Code != 200 {
+		t.Fatal("close mailbox failed", cw.Code, cw.Body.String())
+	}
+	if code := open(member, strings.Repeat("z", 43), invitation); code != 200 {
+		t.Fatal("expected slot freed after close", code)
 	}
 	g.pairs.mu.Lock()
 	for _, box := range g.pairs.boxes {

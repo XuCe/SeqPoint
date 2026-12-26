@@ -52,4 +52,13 @@ abstract interface class WindowService {
   Future<void> showMain();
   Future<void> hideMain();
   Future<bool> isMainVisible();
+
+  /// 跨窗口数据变更通知流；任一窗口或远端同步写库后触发刷新。
+  Stream<void> get dataChanges;
+
+  /// 向其他窗口广播本地或远端数据已变更。
+  Future<void> notifyDataChanged();
+
+  /// 退出前安全关闭所有已打开的便签子窗口。
+  Future<void> closeAllStickies();
 }

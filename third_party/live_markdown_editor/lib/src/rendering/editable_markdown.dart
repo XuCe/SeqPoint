@@ -255,6 +255,10 @@ final class _EditableMarkdownState extends State<EditableMarkdown> {
   /// Tab moves between table cells; outside tables it indents as before.
   /// Tab on the last cell appends a new row; Shift+Tab walks backwards.
   void _handleTab({required bool shift}) {
+    if (widget.controller.composing.isValid &&
+        !widget.controller.composing.isCollapsed) {
+      return;
+    }
     final formatter = MarkdownTextInputFormatter(
       behavior: widget.behavior,
       extensionRules: widget.syntax.editingRules,

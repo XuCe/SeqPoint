@@ -156,6 +156,9 @@ class AppSyncService extends ChangeNotifier {
   int? _listeningPort;
   String? _error;
   SyncOutcome? _lastRound;
+  DateTime? _lastSyncedAt;
+  ({int usedBytes, int? quotaBytes})? _gatewayUsage;
+  ({int latencyMs, String? ip, String? region})? _lastGatewayProbe;
   Map<String, GatewayDeviceInfo> _gatewayDevices = const {};
   String? _gatewayDevicesVault;
   Future<void>? _presence;
@@ -165,10 +168,18 @@ class AppSyncService extends ChangeNotifier {
   bool _automaticStarted=false,_automaticEnabled=true,_userPaused=false,_suspended=false;
   String _automaticEndpoint='';
   bool get automaticEnabled=>_automaticEnabled;
+  bool get userPaused=>_userPaused;
+  bool get hasRelayEndpoint=>_automaticEndpoint.isNotEmpty;
   bool get mediaSyncEnabled=>AttachmentSyncPolicy(db).enabled;
   bool get mediaPending=>_runtime?.mediaPending??false;
   int get transferredBytes=>_runtime?.mediaTransferredBytes??0;
   Future<void> startAutomatic()=>_startAutomatic();
+  /// 立即请求一轮自动同步（前提是未暂停且自动同步已启用）。
+  void requestSync() {
+    if (_closed || _userPaused || _suspended || !_automaticEnabled || !canSync) return;
+    _automatic?.request();
+    _automatic?.tick();
+  }
   void _notifyAutomatic()=>notifyListeners();
   void _notifyDevices()=>notifyListeners();
   void suspendAutomatic() {
@@ -200,8 +211,21 @@ class AppSyncService extends ChangeNotifier {
   /// 同步网关记录的某台设备名称、出口 IP 与地区；尚未取到或网关不支持时为 null。
   GatewayDeviceInfo? gatewayDevice(String deviceId) => _gatewayDevice(deviceId);
 
+  /// 缓存的网关存储用量与配额；未查询时为 null。
+  ({int usedBytes, int? quotaBytes})? get gatewayUsage => _gatewayUsage;
+
+  /// 最近一次成功完成网关同步的本机时间。
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+
+  /// 最近一次网关 `/v1/whoami` 探活延迟与出口信息。
+  ({int latencyMs, String? ip, String? region})? get lastGatewayProbe => _lastGatewayProbe;
+
+  /// 主动探测当前网关连通性并刷新延迟、配额用量与设备列表。
+  Future<void> probeCurrentGateway() => _probeCurrentGateway();
+
   /// 向网关登记本机名称和出口 IP，并取回同一空间内各设备的信息。不抛出异常。
-  Future<void> refreshGatewayDevices() => _refreshGatewayDevices();
+  Future<void> refreshGatewayDevices({bool force = false}) =>
+      _refreshGatewayDevices(force: force);
 
   /// 修改本机名称：保存到本机安全身份，再报给同步网关。
   Future<void> renameDevice(String name) => _renameDevice(name);
@@ -246,7 +270,19 @@ class AppSyncService extends ChangeNotifier {
     final result = _tail.then((_) async {
       _busy = true; _error = null; notifyListeners();
       try { return await action(); }
-      catch (_) { _error = '同步操作失败，请检查配对、安全存储或对端地址'; rethrow; }
+      catch (error) {
+        final text = error.toString();
+        _error = text.contains('HTTP 401')
+            ? '网关拒绝鉴权（请检查设备时间误差是否超过 1 分钟，或本机是否已被撤销）'
+            : text.contains('HTTP 403')
+                ? '同步网关已暂停此空间或拒绝访问'
+                : text.contains('HTTP 413')
+                    ? '上传超过资料库配额或单文件大小限制'
+                    : text.contains('HTTP 507')
+                        ? '网关磁盘空间不足，上传已暂缓'
+                        : '同步操作未完成，请检查网络连接、同步网关状态或本机安全存储';
+        rethrow;
+      }
       finally { _busy = false; notifyListeners(); }
     });
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
@@ -486,6 +522,7 @@ class AppSyncService extends ChangeNotifier {
         result = await _runtime!.syncRelay(connect(), downloadOnly: true);
         if (result case Ok<SyncOutcome>(:final value)) {
           _lastRound = value;
+          _lastSyncedAt = DateTime.now();
           _relayMessages[vault] = client.lastRejectedStatus == 507
               ? '节点磁盘空间不足，已接收可用更新，本机改动等待上传'
               : '上传超过容量或文件限制，已接收可用更新，本机改动等待上传';
@@ -494,6 +531,7 @@ class AppSyncService extends ChangeNotifier {
       }
       if (result case Ok<SyncOutcome>(:final value)) {
         _lastRound = value;
+        _lastSyncedAt = DateTime.now();
         _relayMessages[vault] = (_runtime?.mediaPending??false)
             ? '本轮交换已完成，仍有分块待传；后续同步会继续'
             : value.waitingPeers.isNotEmpty
@@ -507,6 +545,7 @@ class AppSyncService extends ChangeNotifier {
       _relayMessages[vault] = detail.contains('HTTP 413') ? '上传超过资料库配额或文件大小限制'
           : detail.contains('HTTP 507') ? '节点磁盘空间不足，上传暂缓'
           : detail.contains('HTTP 403') ? '节点已暂停此空间或设备无权访问'
+          : detail.contains('HTTP 401') ? '鉴权失败，请检查本机系统时间误差（须在 1 分钟内）或是否已被撤销'
           : '同步未完成：$error';
       rethrow;
     }
